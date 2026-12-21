@@ -1,0 +1,482 @@
+// MebeliX qo'shimcha — KDT kesish xaritasi ustidagi MebeliX qatlami (KDT jarayoni ichida, KDT fayllari o'zgarmaydi).
+//
+// Qanday ishlaydi (KDT kutubxonalari tahlili: OZ_PANEL\06_kdt_tahlil\CHIZISH_TAHLIL.md):
+//  * KDT xaritani WinForms Panel.Paint ichida `PanelSaw.PanelCut.OpBoardDraw.DrawPanelImage` bilan chizadi
+//    (rasm obyekti — `IOpBoardImage` vorislari: OpBoardImage, MulOpBoardImage …). Biz panel Paint ro'yxatidan
+//    o'sha obyektni topamiz.
+//  * Holat ranglari KDT ning o'z `PanelColorSetting` obyektida: faqat xotirada o'zgartiramiz
+//    (kesilyapti = sariq, kesilgan = yashil; kesilmagan ko'k va qoldiq ranglari KDT niki qoladi). Fayl yozilmaydi.
+//  * Har detal chizilayotganda KDT `OpBoardDraw.GetTargetBoardShowCode` hodisasini chiqaradi — o'sha paytda
+//    Graphics aynan shu listning masshtabi va siljishida turadi. Biz shu yerda detal ustiga MebeliX rangini
+//    yarim shaffof qilib chizamiz (nostandart — binafsha; omborga qoladigan qoldiq — firuza yo'l-yo'l;
+//    mijozga — ko'k yo'l-yo'l). Kesilgan (machined) detal KDT ning yashili bilan qoladi.
+//  * Panel Paint ro'yxatiga KDT dan KEYIN qo'shilgan ishlovchi: ombordagi qoldiqdan olingan list — jigarrang
+//    ramka; kesilayotgan polosaning arraga tiqiladigan tomoni — miltillovchi sariq-qora o'q (KDT ning qizil
+//    uchburchagi yonida, uni yopmaydi).
+// Hech bir istisno KDT ga chiqmaydi.
+using System;
+using System.Collections;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Reflection;
+using System.Windows.Forms;
+using PanelSaw.Base;
+
+namespace Mebelix.KdtQoshimcha
+{
+    public class Qatlam
+    {
+        const BindingFlags HAMMA = BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic;
+
+        // MebeliX ranglari (tsex bilan kelishilgan, 2026-12-16)
+        public static readonly Color NOSTANDART = Color.FromArgb(150, 0xA7, 0x8B, 0xFA);
+        public static readonly Color OMBOR = Color.FromArgb(0x0F, 0xA3, 0xA3);
+        public static readonly Color MIJOZ = Color.FromArgb(0x25, 0x63, 0xA8);
+        public static readonly Color QOLDIQ_LIST = Color.FromArgb(0x8D, 0x6E, 0x63);
+        public static readonly Color KESILYAPTI = Color.FromArgb(170, 255, 214, 0);    // sariq
+        public static readonly Color KESILGAN = Color.FromArgb(150, 0x22, 0xC5, 0x5E);  // yashil
+
+        readonly Sozlama soz;
+        readonly Plagin plagin;
+        readonly List<Ulanish> ulanishlar = new List<Ulanish>();
+        readonly List<object> keshlar = new List<object>();      // chap arra paneli chizuvchilari (CutBoardDraw*): rang keshi
+        readonly HashSet<string> yozilgan = new HashSet<string>(); // ulanmagan xarita turlari — jurnalga bir marta
+        readonly Timer miltillash = new Timer { Interval = 450 };
+        public bool Yonib;          // miltillash fazasi
+
+        public Qatlam(Sozlama s, Plagin p)
+        {
+            soz = s; plagin = p;
+            miltillash.Tick += (o, e) =>
+            {
+                try { Yonib = !Yonib; foreach (var u in ulanishlar) u.OqniYangila(); } catch { }
+            };
+            miltillash.Start();
+        }
+
+        public int UlanishSoni { get { return ulanishlar.Count; } }
+
+        /// <summary>Forma boshqaruvlarini aylanib, KDT xarita panellarini topadi va ulaydi (UI oqimida chaqiriladi).</summary>
+        public void Izla(Control ildiz)
+        {
+            try
+            {
+                var evtKey = typeof(Control).GetField("EventPaint", BindingFlags.Static | BindingFlags.NonPublic);
+                var evtProp = typeof(System.ComponentModel.Component).GetProperty("Events", HAMMA);
+                if (evtKey == null || evtProp == null) return;
+                object kalit = evtKey.GetValue(null);
+                var stek = new Stack<Control>(); stek.Push(ildiz);
+                while (stek.Count > 0)
+                {
+                    var c = stek.Pop();
+                    foreach (Control b in c.Controls) stek.Push(b);
+                    if (ulanishlar.Exists(x => x.Panel == c)) continue;
+                    var list = (System.ComponentModel.EventHandlerList)evtProp.GetValue(c, null);
+                    var d = list == null ? null : list[kalit];
+                    if (d == null) continue;
+                    foreach (var h in d.GetInvocationList())
+                    {
+                        if (h.Target == null || !Vorismi(h.Target.GetType(), "PanelSaw.PanelCut.IOpBoardImage")) continue;
+                        string sabab;
+                        var u = Ulanish.Yarat(this, (Panel)c, h.Target, out sabab);
+                        if (u != null) { ulanishlar.Add(u); Jurnal.Yoz("Xarita paneli ulandi: " + h.Target.GetType().FullName + " (" + c.Name + ")"); }
+                        else
+                        {
+                            // arra paneli (CutBoardImage) — chizuvchisi OpBoardDraw emas, bu odatiy; boshqa turlar — ofis uchun bir marta
+                            string turNomi = h.Target.GetType().FullName;
+                            if (!Vorismi(h.Target.GetType(), "PanelSaw.BoardCut.CutBoardImage") && yozilgan.Add(turNomi))
+                                Jurnal.Yoz("Xarita paneli ulanmadi: " + turNomi + " (" + c.Name + "): " + sabab + "\r\n  tarkibi: " + Ulanish.Tarkib(h.Target));
+                            KeshniQosh(h.Target);
+                        }
+                        break;
+                    }
+                }
+            }
+            catch (Exception x) { Jurnal.Yoz("Qatlam.Izla: " + x); }
+        }
+
+        /// <summary>Chap (arra) paneli: KDT ning o'sha `PanelColorSetting` ini ishlatadi, lekin cho'tkalarni keshlaydi —
+        /// rang o'zgargach `DisposeCachedBrushes()` chaqiriladi.</summary>
+        void KeshniQosh(object rasm)
+        {
+            try
+            {
+                for (var t = rasm.GetType(); t != null; t = t.BaseType)
+                    foreach (var f in t.GetFields(HAMMA | BindingFlags.DeclaredOnly))
+                    {
+                        var o = f.GetValue(rasm);
+                        if (o == null || o.GetType().GetMethod("DisposeCachedBrushes", HAMMA) == null || keshlar.Contains(o)) continue;
+                        keshlar.Add(o); Jurnal.Yoz("Arra paneli chizuvchisi topildi: " + o.GetType().FullName);
+                    }
+                KeshniTozala();
+            }
+            catch { }
+        }
+
+        public void KeshniTozala()
+        {
+            foreach (var o in keshlar) try { o.GetType().GetMethod("DisposeCachedBrushes", HAMMA).Invoke(o, null); } catch { }
+        }
+
+        static bool Vorismi(Type t, string nom)
+        {
+            for (; t != null; t = t.BaseType) if (t.FullName == nom) return true;
+            return false;
+        }
+
+        /// <summary>KDT keyingi kesadigan polosa (xaritadagi xaki ramka): opb.NextMachiMiddleBoard.MachiningMidBoardList[0].waitBoard.</summary>
+        public MiddleBoard KeyingiPolosa()
+        {
+            foreach (var u in ulanishlar) { var m = u.KeyingiPolosa(); if (m != null) return m; }
+            return null;
+        }
+
+        public void HammasiniYangila() { foreach (var u in ulanishlar) try { u.Panel.Invalidate(); } catch { } }
+
+        public void RanglarniQoy(bool yoq) { foreach (var u in ulanishlar) u.Ranglar(yoq); KeshniTozala(); }
+
+        // ======================================================================== bitta xarita paneli
+        class Ulanish
+        {
+            Qatlam q;
+            public Panel Panel;
+            object rasm, chizuvchi;              // IOpBoardImage, OpBoardDraw
+            FieldInfo fGraphic, fOpb;
+            object rang;                         // PanelColorSetting
+            Color asl1, asl2; bool aslBor;
+            // shu Paint siklida har list uchun olingan transform (list -> matritsa)
+            readonly Dictionary<BoardInfo, Matrix> matritsa = new Dictionary<BoardInfo, Matrix>();
+            readonly Dictionary<TargetBoard, BoardInfo> egasi = new Dictionary<TargetBoard, BoardInfo>();
+            Rectangle oqJoyi = Rectangle.Empty;
+
+            // KDT 3.0.2.2 qadoqlangan va chalkashtirilgan: YOPIQ maydon nomlari o'zgargan (stanok 17.12: _callback -> CmYAJSJdhUj,
+            // xarita ulanmadi), tur nomlari va OCHIQ a'zolar (GetTargetBoardShowCode, machiningColor, NextMachiMiddleBoard …)
+            // saqlangan. Shuning uchun yopiq maydonlar (panelDraw, graphic, opb, PanelColor) avval nom, keyin TUR bo'yicha topiladi.
+            public static Ulanish Yarat(Qatlam q, Panel p, object rasm, out string sabab)
+            {
+                sabab = null;
+                var u = new Ulanish { q = q, Panel = p, rasm = rasm };
+                var t = rasm.GetType();
+                FieldInfo fChiz;
+                u.chizuvchi = Qiymat(rasm, "panelDraw", x => Vorismi(x, "PanelSaw.PanelCut.OpBoardDraw"), out fChiz);
+                u.fGraphic = TurBoyicha(t, "graphic", x => x == typeof(Graphics));
+                u.fOpb = TurBoyicha(t, "opb", OpbMi);
+                if (u.chizuvchi == null) { sabab = "OpBoardDraw turidagi maydon (panelDraw) topilmadi yoki bo'sh"; return null; }
+                if (u.fGraphic == null) { sabab = "Graphics turidagi maydon (graphic) topilmadi"; return null; }
+                // detal chizilayotgan payt — KDT hodisasi (add metodini o'zimiz chaqiramiz)
+                var ev = Hodisa(u.chizuvchi.GetType());
+                if (ev == null) { sabab = "OpBoardDraw da (TargetBoard, ref string) hodisasi (GetTargetBoardShowCode) topilmadi"; return null; }
+                var m = typeof(Ulanish).GetMethod("DetalChizildi", HAMMA);
+                var del = Delegate.CreateDelegate(ev.EventHandlerType, u, m);
+                ev.GetAddMethod(true).Invoke(u.chizuvchi, new object[] { del });
+                p.Paint += u.PanelChizildi;              // KDT nikidan keyin chaqiriladi
+                FieldInfo fRang;
+                u.rang = Qiymat(u.chizuvchi, "PanelColor", x => x.FullName == "PanelSaw.PanelCut.PanelColorSetting", out fRang);
+                u.Ranglar(q.soz.Yoqilgan && q.soz.RangYoqilgan);
+                Jurnal.Yoz("Xarita maydonlari: chizuvchi=" + fChiz.Name + ", graphic=" + u.fGraphic.Name + ", opb=" + (u.fOpb != null ? u.fOpb.Name + " : " + u.fOpb.FieldType.Name : "YO'Q") +
+                           ", rang=" + (fRang != null ? fRang.Name : "YO'Q") + ", hodisa=" + ev.Name);
+                return u;
+            }
+
+            static FieldInfo Maydon(Type t, string nom)
+            {
+                for (; t != null; t = t.BaseType) { var f = t.GetField(nom, HAMMA | BindingFlags.DeclaredOnly); if (f != null) return f; }
+                return null;
+            }
+
+            /// <summary>Avval nom bo'yicha (turi mos bo'lsa), keyin eng hosila klassdan boshlab turi mos birinchi maydon.</summary>
+            static FieldInfo TurBoyicha(Type t, string nom, Func<Type, bool> mos)
+            {
+                var f = Maydon(t, nom);
+                if (f != null && mos(f.FieldType)) return f;
+                for (; t != null; t = t.BaseType)
+                    foreach (var x in t.GetFields(HAMMA | BindingFlags.DeclaredOnly)) if (mos(x.FieldType)) return x;
+                return null;
+            }
+
+            /// <summary>Turi mos va qiymati bo'sh bo'lmagan maydon qiymati (nomi bo'yicha afzal).</summary>
+            static object Qiymat(object o, string nom, Func<Type, bool> mos, out FieldInfo topildi)
+            {
+                topildi = null;
+                var f = Maydon(o.GetType(), nom);
+                if (f != null && mos(f.FieldType)) { var v = f.GetValue(o); if (v != null) { topildi = f; return v; } }
+                for (var t = o.GetType(); t != null; t = t.BaseType)
+                    foreach (var x in t.GetFields(HAMMA | BindingFlags.DeclaredOnly))
+                    {
+                        if (!mos(x.FieldType)) continue;
+                        var v = x.GetValue(o);
+                        if (v != null) { topildi = x; return v; }
+                    }
+                return null;
+            }
+
+            /// <summary>KDT ro'yxat obyekti (opb): OpBoardInfoSelect / SingleOpInfoOne (OpBoardInfoBase vorislari), OpBoardStruct
+            /// yoki GetCurrentMachiningBoardList / NextMachiMiddleBoard a'zosi bor tur.</summary>
+            static bool OpbMi(Type t)
+            {
+                if (t.IsPrimitive || t.IsEnum || t == typeof(string) || (t.Namespace ?? "").StartsWith("System")) return false;
+                if (Vorismi(t, "PanelSaw.PanelCut.OpBoardInfoBase") || Vorismi(t, "PanelSaw.BoardCut.OpBoardStruct")) return true;
+                try { return t.GetMethod("GetCurrentMachiningBoardList", HAMMA, null, Type.EmptyTypes, null) != null || t.GetProperty("NextMachiMiddleBoard", HAMMA) != null; }
+                catch { return false; }
+            }
+
+            /// <summary>GetTargetBoardShowCode (ochiq) yoki imzosi (TargetBoard, ref string) bo'lgan hodisa.</summary>
+            static EventInfo Hodisa(Type t)
+            {
+                var ev = t.GetEvent("GetTargetBoardShowCode", HAMMA);
+                if (ev != null) return ev;
+                foreach (var e in t.GetEvents(HAMMA))
+                {
+                    var inv = e.EventHandlerType.GetMethod("Invoke"); if (inv == null) continue;
+                    var ps = inv.GetParameters();
+                    if (ps.Length == 2 && ps[0].ParameterType == typeof(TargetBoard) && ps[1].ParameterType == typeof(string).MakeByRefType()) return e;
+                }
+                return null;
+            }
+
+            /// <summary>Ulanmagan xarita turi haqida ofis uchun: maydonlar (nom : tur) va hodisalar.</summary>
+            public static string Tarkib(object rasm)
+            {
+                var b = new System.Text.StringBuilder();
+                try
+                {
+                    for (var t = rasm.GetType(); t != null && t != typeof(object); t = t.BaseType)
+                        foreach (var x in t.GetFields(HAMMA | BindingFlags.DeclaredOnly)) b.Append(t.Name + "." + x.Name + " : " + x.FieldType.FullName + "; ");
+                    object ch; FieldInfo f; ch = Qiymat(rasm, "panelDraw", x => Vorismi(x, "PanelSaw.PanelCut.OpBoardDraw"), out f);
+                    if (ch != null) foreach (var e in ch.GetType().GetEvents(HAMMA)) b.Append("hodisa " + e.Name + " : " + e.EventHandlerType.FullName + "; ");
+                }
+                catch (Exception x) { b.Append("(xato: " + x.Message + ")"); }
+                return b.ToString();
+            }
+            static object MaydonQiymat(object o, string nom) { var f = Maydon(o.GetType(), nom); return f == null ? null : f.GetValue(o); }
+
+            /// <summary>KDT holat ranglari: kesilyapti — sariq, kesilgan — yashil (faqat xotirada).</summary>
+            public void Ranglar(bool yoq)
+            {
+                if (rang == null) return;
+                var t = rang.GetType();
+                var f1 = t.GetField("machiningColor"); var f2 = t.GetField("machinedColor");
+                if (f1 == null || f2 == null) return;
+                if (!aslBor) { asl1 = (Color)f1.GetValue(rang); asl2 = (Color)f2.GetValue(rang); aslBor = true; }
+                f1.SetValue(rang, yoq ? KESILYAPTI : asl1);
+                f2.SetValue(rang, yoq ? KESILGAN : asl2);
+                try { Panel.Invalidate(); } catch { }
+            }
+
+            Graphics G { get { return fGraphic.GetValue(rasm) as Graphics; } }
+
+            BoardInfo ListiniTop(TargetBoard tb)
+            {
+                BoardInfo b;
+                if (egasi.TryGetValue(tb, out b)) return b;
+                foreach (var bi in Listlar())
+                    if (bi != null && bi.TargetBoardList != null)
+                        foreach (var x in bi.TargetBoardList) egasi[x] = bi;
+                egasi.TryGetValue(tb, out b);
+                return b;
+            }
+
+            /// <summary>Panel ko'rsatayotgan listlar: opb dagi BoardInfo ro'yxatlari + plagin hodisalaridan kelganlar.</summary>
+            IEnumerable<BoardInfo> Listlar() { return Listlar(false); }
+
+            IEnumerable<BoardInfo> Listlar(bool faqatKdt)
+            {
+                var r = new List<BoardInfo>();
+                try
+                {
+                    var opb = fOpb == null ? null : fOpb.GetValue(rasm);
+                    if (opb != null)
+                    {
+                        var m = opb.GetType().GetMethod("GetCurrentMachiningBoardList", HAMMA, null, Type.EmptyTypes, null);
+                        var v = m != null ? m.Invoke(opb, null) as IEnumerable : null;
+                        if (v != null) foreach (var x in v) { var b = x as BoardInfo; if (b != null) r.Add(b); }
+                        for (var t = opb.GetType(); t != null && r.Count == 0; t = t.BaseType)
+                            foreach (var f in t.GetFields(HAMMA | BindingFlags.DeclaredOnly))
+                            {
+                                var o = f.GetValue(opb);
+                                if (o is BoardInfo) r.Add((BoardInfo)o);
+                                else if (o is List<BoardInfo>) r.AddRange((List<BoardInfo>)o);
+                            }
+                    }
+                }
+                catch { }
+                if (!faqatKdt) r.AddRange(q.plagin.MalumListlar());
+                return r;
+            }
+
+            public MiddleBoard KeyingiPolosa()
+            {
+                try
+                {
+                    var opb = fOpb == null ? null : fOpb.GetValue(rasm);
+                    if (opb == null) return null;
+                    object keyingi = null;
+                    for (var t = opb.GetType(); t != null && keyingi == null; t = t.BaseType)
+                    {
+                        var pr = t.GetProperty("NextMachiMiddleBoard", HAMMA | BindingFlags.DeclaredOnly);
+                        if (pr != null) keyingi = pr.GetValue(opb, null);
+                    }
+                    if (keyingi == null) return null;
+                    var list = MaydonQiymat(keyingi, "MachiningMidBoardList") as IList;
+                    if (list == null || list.Count == 0) return null;
+                    var wait = MaydonQiymat(list[0], "waitBoard");
+                    if (wait == null) return null;
+                    int idx = (int)MaydonQiymat(wait, "midBoardIdWait");
+                    var mp = MaydonQiymat(wait, "machPanel");
+                    int panel = mp == null ? -1 : (int)MaydonQiymat(mp, "panelIdInWork");
+                    var listlar = new List<BoardInfo>(Listlar(true));     // faqat shu panelning KDT ro'yxati (boshqa panel bilan adashmasin)
+                    if (listlar.Count == 0) return null;
+                    BoardInfo b = null;
+                    if (panel >= 0 && panel < listlar.Count) b = listlar[panel];
+                    if (b == null || b.MiddleBoardList == null || idx < 0 || idx >= b.MiddleBoardList.Count)
+                        b = listlar.Find(x => x != null && x.MiddleBoardList != null && idx >= 0 && idx < x.MiddleBoardList.Count);
+                    if (b == null) return null;
+                    var mb = b.MiddleBoardList[idx];
+                    Jurnal.Yoz("Keyingi polosa: panel " + panel + ", indeks " + idx + ", qatlam " + mb.layer + ", en " + mb.width + ", uzunlik " + mb.length);
+                    return mb;
+                }
+                catch (Exception x) { Jurnal.Yoz("KeyingiPolosa: " + x.Message); return null; }
+            }
+
+            static RectangleF Joy(BoardInfo b, float x, float y, float w, float l)
+            {
+                // KDT konvensiyasi (OpBoardDraw): en — ekran X, uzunlik — ekran Y, Y oynalangan: L - y - l
+                float L = b.MiddleBoardList != null && b.MiddleBoardList.Count > 0 ? b.MiddleBoardList[0].length : 0;
+                return new RectangleF(x, L - y - l, w, l);
+            }
+
+            // KDT hodisasi: (TargetBoard, ref string) — matnni O'ZGARTIRMAYMIZ
+            void DetalChizildi(TargetBoard tb, ref string kod)
+            {
+                try
+                {
+                    if (!q.soz.Yoqilgan || !q.soz.RangYoqilgan || tb == null) return;
+                    var g = G; if (g == null) return;
+                    var b = ListiniTop(tb); if (b == null) return;
+                    if (!matritsa.ContainsKey(b)) matritsa[b] = g.Transform.Clone();
+                    var xd = IshXml.Ol(q.plagin.IshFayli).Detal(tb.id);
+                    if (xd == null || tb.machined) return;
+                    float s = g.Transform.Elements[0]; if (s <= 0) return;
+                    var r = Joy(b, tb.x, tb.y, tb.width, tb.length);
+                    if (xd.Type == "1" && xd.Nostandart)
+                    {
+                        using (var br = new SolidBrush(NOSTANDART)) g.FillRectangle(br, r);
+                        using (var pn = new Pen(Color.FromArgb(0x7C, 0x3A, 0xED), 2f / s)) g.DrawRectangle(pn, r.X, r.Y, r.Width, r.Height);
+                    }
+                    else if (xd.Type == "3" && (xd.Qoldiq == "ombor" || xd.Qoldiq == "mijoz"))
+                    {
+                        var c = xd.Qoldiq == "ombor" ? OMBOR : MIJOZ;
+                        using (var br = new HatchBrush(HatchStyle.WideDownwardDiagonal, Color.FromArgb(170, c), Color.FromArgb(60, Color.White))) g.FillRectangle(br, r);
+                        using (var pn = new Pen(c, 3f / s)) g.DrawRectangle(pn, r.X, r.Y, r.Width, r.Height);
+                        Yozuv(g, s, r, xd.Qoldiq == "ombor" ? "OMBOR" + (xd.RemnantNo.Length > 0 ? " №" + xd.RemnantNo : "") : "MIJOZGA", c);
+                    }
+                }
+                catch { }
+            }
+
+            static void Yozuv(Graphics g, float s, RectangleF r, string matn, Color c)
+            {
+                float px = Math.Min(16f, Math.Min(r.Width, r.Height) * s / 3f);
+                if (px < 7) return;
+                using (var f = new Font("Arial", px / s, FontStyle.Bold, GraphicsUnit.Pixel))
+                using (var br = new SolidBrush(c))
+                using (var fon = new SolidBrush(Color.FromArgb(200, Color.White)))
+                {
+                    var o = g.MeasureString(matn, f);
+                    var p = new PointF(r.X + (r.Width - o.Width) / 2, r.Y + r.Height - o.Height - 2f / s);
+                    g.FillRectangle(fon, p.X, p.Y, o.Width, o.Height);
+                    g.DrawString(matn, f, br, p);
+                }
+            }
+
+            // KDT chizib bo'lgach (identity transform): ombor qoldig'i listi ramkasi va tiqish tomoni o'qi
+            public void PanelChizildi(object o, PaintEventArgs e)
+            {
+                try
+                {
+                    if (!q.soz.Yoqilgan) { matritsa.Clear(); egasi.Clear(); return; }
+                    var g = e.Graphics;
+                    var ish = IshXml.Ol(q.plagin.IshFayli);
+                    var oqlar = Rectangle.Empty;
+                    foreach (var kv in matritsa)
+                    {
+                        var b = kv.Key; var m = kv.Value;
+                        if (b.MiddleBoardList == null || b.MiddleBoardList.Count == 0) continue;
+                        var mb0 = b.MiddleBoardList[0];
+                        // ombordagi qoldiqdan olingan list — jigarrang ramka
+                        if (q.soz.RangYoqilgan && ListPaneli(b, ish) is int && ish.QoldiqList.Contains((int)ListPaneli(b, ish)))
+                        {
+                            var pts = Nuqtalar(m, new RectangleF(0, 0, mb0.width, mb0.length));
+                            using (var pn = new Pen(QOLDIQ_LIST, 6)) g.DrawPolygon(pn, pts);
+                            using (var f = new Font("Arial", 13, FontStyle.Bold))
+                            using (var fon = new SolidBrush(QOLDIQ_LIST))
+                            {
+                                const string t = "OMBORDAGI QOLDIQ LIST";
+                                var sz = g.MeasureString(t, f);
+                                g.FillRectangle(fon, pts[0].X, pts[0].Y - sz.Height - 3, sz.Width + 6, sz.Height + 2);
+                                g.DrawString(t, f, Brushes.White, pts[0].X + 3, pts[0].Y - sz.Height - 2);
+                            }
+                        }
+                        // kesilayotgan polosa — arraga tiqiladigan tomon
+                        if (q.soz.KorsatkichYoqilgan)
+                            foreach (var mb in q.plagin.KesilayotganPolosalar())
+                                if (b.MiddleBoardList.Contains(mb)) oqlar = Rectangle.Union(oqlar, Oq(g, m, b, mb));
+                    }
+                    if (!oqlar.IsEmpty) oqJoyi = oqlar;
+                    foreach (var m in matritsa.Values) m.Dispose();
+                    matritsa.Clear(); egasi.Clear();
+                }
+                catch { }
+            }
+
+            static object ListPaneli(BoardInfo b, IshXml ish)
+            {
+                if (b.TargetBoardList == null) return null;
+                foreach (var tb in b.TargetBoardList) { var x = ish.Detal(tb.id); if (x != null) return x.Panel; }
+                return null;
+            }
+
+            static PointF[] Nuqtalar(Matrix m, RectangleF r)
+            {
+                var p = new[] { new PointF(r.Left, r.Top), new PointF(r.Right, r.Top), new PointF(r.Right, r.Bottom), new PointF(r.Left, r.Bottom) };
+                m.TransformPoints(p);
+                return p;
+            }
+
+            /// <summary>Tiqish tomoni: KDT uchburchagi bilan bir qoida — toq qatlam: yuqori qirra, juft: o'ng qirra.
+            /// O'q uchburchak qarshisida, list chegarasidan tashqarida turadi (uni yopmaydi). Qaytaradi: chizilgan joy (ekran px).</summary>
+            Rectangle Oq(Graphics g, Matrix m, BoardInfo b, MiddleBoard mb)
+            {
+                // KDT (OpBoardDraw.OneMiddleBoard): juft qatlamda polosa yotiq — eni ekran Y, uzunligi ekran X
+                bool juft = mb.layer % 2 == 0;
+                var p = Nuqtalar(m, juft ? Joy(b, mb.x, mb.y, mb.length, mb.width) : Joy(b, mb.x, mb.y, mb.width, mb.length));    // 0 chap-yuqori, 1 o'ng-yuqori, 2 o'ng-past, 3 chap-past
+                bool tepa = mb.layer % 2 == 1;
+                PointF uch; float dx, dy;                                         // o'q uchi va yo'nalishi (ichkariga)
+                // KDT uchburchagi qirraning o'rtasida, list ICHIDA; bizning o'q o'sha nuqtada, list TASHQARISIDA — ustma-ust tushmaydi
+                if (tepa) { uch = new PointF((p[0].X + p[1].X) / 2, Math.Min(p[0].Y, p[1].Y) - 3); dx = 0; dy = 1; }
+                else { uch = new PointF(Math.Max(p[1].X, p[2].X) + 3, (p[1].Y + p[2].Y) / 2); dx = -1; dy = 0; }
+                const float U = 26, E = 11;                                       // o'q uzunligi va yarim eni
+                float bx = uch.X - dx * U, by = uch.Y - dy * U;                   // o'q dumi (tashqarida)
+                var poly = new[]
+                {
+                    uch,
+                    new PointF(bx + dy * E - dx * 0, by - dx * E),
+                    new PointF(bx - dy * E, by + dx * E),
+                };
+                var joy = Rectangle.Round(RectangleF.FromLTRB(Math.Min(uch.X, bx) - E - 4, Math.Min(uch.Y, by) - E - 4, Math.Max(uch.X, bx) + E + 4, Math.Max(uch.Y, by) + E + 4));
+                if (q.Yonib)
+                {
+                    using (var br = new SolidBrush(Color.FromArgb(255, 200, 0))) g.FillPolygon(br, poly);
+                    using (var pn = new Pen(Color.Black, 2)) g.DrawPolygon(pn, poly);
+                }
+                return joy;
+            }
+
+            public void OqniYangila()
+            {
+                try { if (!oqJoyi.IsEmpty && q.soz.KorsatkichYoqilgan) Panel.Invalidate(oqJoyi); } catch { }
+            }
+        }
+    }
+}

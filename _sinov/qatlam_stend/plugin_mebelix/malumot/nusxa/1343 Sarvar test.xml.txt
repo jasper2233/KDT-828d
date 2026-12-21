@@ -1,0 +1,7 @@
+B-2026-999	44	B-2026-999_01_44_1	0	1	1	Detal 44	Sinov loyiha	1
+B-2026-999	46	B-2026-999_01_46_1	0	1	1	Detal 46	Sinov loyiha	1
+B-2026-999	38	B-2026-999_01_38_1	0	1	1	Detal 38	Sinov loyiha	1
+B-2026-999	11	B-2026-999_01_11_1	0	1	1	Detal 11	Sinov loyiha	1
+B-2026-999	29	B-2026-999_01_29_1	0	1	1	Detal 29	Sinov loyiha	1
+B-2026-999	18	B-2026-999_01_18_1	0	1	1	Detal 18	Sinov loyiha	1
+B-2026-999	45	B-2026-999_01_45_1	0	1	1	Detal 45	Sinov loyiha	0

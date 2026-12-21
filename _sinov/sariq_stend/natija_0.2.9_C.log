@@ -1,0 +1,13 @@
+11:17:25.857 Ssenariy C, plagin Mebelix.KdtQoshimcha.Plagin 0.2.9.0
+11:17:25.936 1308 list 0: 16 detal; sariq detal id 1048 (880x116)
+11:17:26.132 Mes.Faol = True
+11:17:28.948 SARIQ: 1048
+11:17:30.374 == sariqdan keyin: MES navbati 1 [1308 Diyor LDSP Djekson tyomniy.xml#label52], stanok cheki (PNG) 0
+11:17:30.375    jurnal sariq: detal_id 1048, label 52, fayl 1308 Diyor LDSP Djekson tyomniy.xml, sariq_soni 1
+11:17:30.375 NATIJA sariqdan keyin navbat=1 png=0 sariq=1 detal=0 detal_skan=
+11:17:31.078 TO'XTATILDI; yangi ish 1345, detal 1024 (282x808) id si 1048 qilinadi (KDT id larni o'zi beradi)
+11:17:32.463 YASHIL (1345): OnFinishedProductCut(1048)
+11:17:33.884 == yashildan keyin: MES navbati 2 [1308 Diyor LDSP Djekson tyomniy.xml#label52, 1345 Farhod 70 90 LDSP KASHMIR SHAGREN.xml#label28], stanok cheki (PNG) 0
+11:17:33.885    jurnal sariq: detal_id 1048, label 52, fayl 1308 Diyor LDSP Djekson tyomniy.xml, sariq_soni 1
+11:17:33.885    jurnal detal: detal_id 1048, label 28, fayl 1345 Farhod 70 90 LDSP KASHMIR SHAGREN.xml, skan True, chek -
+11:17:33.885 NATIJA yashildan keyin navbat=2 png=0 sariq=1 detal=1 detal_skan=True

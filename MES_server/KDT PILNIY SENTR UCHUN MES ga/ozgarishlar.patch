@@ -1,0 +1,3876 @@
+diff --git a/backend/app/api/router.py b/backend/app/api/router.py
+index 15ab731e..a9304363 100644
+--- a/backend/app/api/router.py
++++ b/backend/app/api/router.py
+@@ -46,6 +46,9 @@ from app.modules.buxgalteriya.routes import router as bux_router
+ from app.modules.integratsiya.routes import router as integ_router
+ from app.modules.integratsiya.routes import user_router as integ_user_router
+ from app.modules.kassa.routes import router as kassa_router
++from app.modules.kdt_ish.routes import bridge_router as kdt_ish_bridge_router
++from app.modules.kdt_ish.routes import chek_router as kdt_chek_router
++from app.modules.kdt_ish.routes import router as messiz_router
+ from app.modules.moliya.routes import router as moliya_router
+ from app.modules.ombor.routes import berish_router, catalog_router, kroy_router, rezerv_router, sex_router, stock_router
+ from app.modules.soliq.routes import router as soliq_router
+@@ -95,6 +98,8 @@ v1_router.include_router(kassa_router, dependencies=_modul("kassa"))  # kassa (E
+ v1_router.include_router(moliya_router, dependencies=_modul("moliya"))  # moliya (EKO TZ §8)
+ v1_router.include_router(soliq_router, dependencies=_modul("soliq"))  # soliq (EKO TZ §9)
+ v1_router.include_router(tannarx_router, dependencies=_modul("moliya"))  # tannarx va ish haqi (EKO 10)
++v1_router.include_router(messiz_router, dependencies=_modul("moliya"))  # KDT: MES siz qilingan ish (2026-12-17)
++v1_router.include_router(kdt_chek_router, dependencies=_protected)  # KDT: har kesilgan detal cheki, qayta chiqarish
+ v1_router.include_router(bux_router, dependencies=_modul("buxgalteriya"))  # buxgalteriya (EKO 7)
+ v1_router.include_router(tayyorlik_router, dependencies=_protected)  # ishga tayyorlik (EKO 8)
+ v1_router.include_router(integ_user_router, dependencies=_modul("kroy"))  # «Kroy» tugmasi, SSO (K1, K6)
+@@ -116,6 +121,8 @@ v1_router.include_router(tablo_router, dependencies=_protected)
+ v1_router.include_router(reports_router, dependencies=_protected)
+ v1_router.include_router(system_router, dependencies=_protected)  # «Tizim holati» (admin)
+ # Himoyasiz ulanadi: /pair ochiq bo'lishi shart, admin endpointlar o'z ichida AdminUser bilan
++# KDT plagini: ish jurnali va ishlar navbati — agent tokeni (Bearer), bridge_agents dan OLDIN (yo'l to'qnashmasin)
++v1_router.include_router(kdt_ish_bridge_router)
+ v1_router.include_router(bridge_agents_router)
+ v1_router.include_router(ws_router)  # WebSocket auth is handled inside the endpoint
+ 
+diff --git a/backend/app/migrations/versions/c4d9e7a3b521_kdt_ish_jurnali_messiz_ish.py b/backend/app/migrations/versions/c4d9e7a3b521_kdt_ish_jurnali_messiz_ish.py
+new file mode 100644
+index 00000000..b075a23c
+--- /dev/null
++++ b/backend/app/migrations/versions/c4d9e7a3b521_kdt_ish_jurnali_messiz_ish.py
+@@ -0,0 +1,228 @@
++"""KDT pilniy sentr plagini: ish jurnali, MES siz qilingan ish, ish haqidan ushlanma (egasining qarori 2026-12-17)
++
++`kdt_ish_yozuv` — plagin jurnali (zanjir xeshi bilan), `kdt_zanjir` — stanok zanjirining oxirgi nuqtasi va
++uzilishlar. `messiz_ish` — MES siz qilingan ish (kirilmasdan yoki begona fayl), `messiz_stavka` — uning narxi
++(moliya), `messiz_tolov` — kassa orderi bog'i. `kdt_haqsiz_skan` — MES siz kesilgan MES detali uchun progress
++skani (ish haqiga kirmaydi). `ish_haqi_ushlanma` — vedomostdagi ushlanma.
++
++Revision ID: c4d9e7a3b521
++Revises: b7f1c3e85a20
++Create Date: 2026-12-17
++
++"""
++
++from collections.abc import Sequence
++from typing import Union
++
++import sqlalchemy as sa
++from alembic import op
++from sqlalchemy.dialects import postgresql
++
++# revision identifiers, used by Alembic.
++revision: str = "c4d9e7a3b521"
++down_revision: Union[str, None] = "b7f1c3e85a20"
++branch_labels: Union[str, Sequence[str], None] = None
++depends_on: Union[str, Sequence[str], None] = None
++
++
++def _base() -> list[sa.Column]:
++    return [
++        sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
++        sa.Column(
++            "created_at", sa.DateTime(timezone=True), server_default=sa.text("current_timestamp(0)"), nullable=False
++        ),
++        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=True),
++        sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
++        sa.Column("is_deleted", sa.Boolean(), nullable=False),
++    ]
++
++
++def upgrade() -> None:
++    op.create_table(
++        "kdt_ish_yozuv",
++        sa.Column("machine_id", sa.Integer(), nullable=False),
++        sa.Column("agent_id", sa.Integer(), nullable=True),
++        sa.Column("yozuv_id", sa.String(length=32), nullable=False),
++        sa.Column("seq", sa.BigInteger(), nullable=False),
++        sa.Column("vaqt", sa.DateTime(timezone=True), nullable=False),
++        sa.Column("tur", sa.String(length=20), nullable=False),
++        sa.Column("mes", sa.Boolean(), nullable=False),
++        sa.Column("arrachi_id", sa.Integer(), nullable=True),
++        sa.Column("xesh", sa.String(length=32), nullable=False),
++        sa.Column("oldingi", sa.String(length=32), nullable=False),
++        sa.Column("zanjir_ok", sa.Boolean(), nullable=False),
++        sa.Column("malumot", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
++        sa.Column("natija", sa.String(length=300), nullable=True),
++        sa.Column("chek", sa.String(length=120), nullable=True),
++        *_base(),
++        sa.ForeignKeyConstraint(["machine_id"], ["machine.id"]),
++        sa.ForeignKeyConstraint(["agent_id"], ["bridge_agent.id"]),
++        sa.PrimaryKeyConstraint("id"),
++    )
++    op.create_index("ux_kdt_ish_yozuv", "kdt_ish_yozuv", ["machine_id", "yozuv_id"], unique=True)
++    op.create_index("ix_kdt_ish_yozuv_seq", "kdt_ish_yozuv", ["machine_id", "seq"])
++    op.create_index("ix_kdt_ish_yozuv_vaqt", "kdt_ish_yozuv", ["machine_id", "vaqt"])
++    op.create_index(
++        "ix_kdt_ish_yozuv_belgilash",
++        "kdt_ish_yozuv",
++        ["machine_id", "seq"],
++        postgresql_where=sa.text("tur = 'detal' AND NOT mes AND natija IS NULL"),
++    )
++    op.create_index("ix_kdt_ish_yozuv_chek", "kdt_ish_yozuv", ["chek"], postgresql_where=sa.text("chek IS NOT NULL"))
++
++    op.create_table(
++        "kdt_zanjir",
++        sa.Column("machine_id", sa.Integer(), nullable=False),
++        sa.Column("oxirgi_seq", sa.BigInteger(), nullable=False),
++        sa.Column("oxirgi_xesh", sa.String(length=32), nullable=False),
++        sa.Column("uzilishlar", sa.Integer(), nullable=False),
++        sa.Column("oxirgi_uzilish_at", sa.DateTime(timezone=True), nullable=True),
++        sa.Column("oxirgi_uzilish", sa.String(length=300), nullable=True),
++        sa.Column("oxirgi_qabul_at", sa.DateTime(timezone=True), nullable=True),
++        *_base(),
++        sa.ForeignKeyConstraint(["machine_id"], ["machine.id"]),
++        sa.PrimaryKeyConstraint("id"),
++        sa.UniqueConstraint("machine_id"),
++    )
++
++    op.create_table(
++        "messiz_ish",
++        sa.Column("machine_id", sa.Integer(), nullable=False),
++        sa.Column("turi", sa.String(length=10), nullable=False),
++        sa.Column("employee_id", sa.Integer(), nullable=True),
++        sa.Column("kun", sa.Date(), nullable=False),
++        sa.Column("dan", sa.DateTime(timezone=True), nullable=False),
++        sa.Column("gacha", sa.DateTime(timezone=True), nullable=False),
++        sa.Column("list_soni", sa.Integer(), nullable=False),
++        sa.Column("detal_soni", sa.Integer(), nullable=False),
++        sa.Column("m2", sa.Numeric(precision=12, scale=3), nullable=False),
++        sa.Column("mes_list_soni", sa.Integer(), nullable=False),
++        sa.Column("mes_detal_soni", sa.Integer(), nullable=False),
++        sa.Column("mes_m2", sa.Numeric(precision=12, scale=3), nullable=False),
++        sa.Column("fayllar", postgresql.JSONB(astext_type=sa.Text()), nullable=False),
++        sa.Column("summa", sa.Numeric(precision=16, scale=2), nullable=False),
++        sa.Column("stavkasiz", sa.Boolean(), nullable=False),
++        sa.Column("yopilgan_at", sa.DateTime(timezone=True), nullable=True),
++        sa.Column("kirish_yozuv_id", sa.String(length=32), nullable=True),
++        sa.Column("qotirilgan_at", sa.DateTime(timezone=True), nullable=True),
++        sa.Column("kechirildi_at", sa.DateTime(timezone=True), nullable=True),
++        sa.Column("kechirgan_id", sa.Integer(), nullable=True),
++        sa.Column("kechirish_izoh", sa.String(length=300), nullable=True),
++        *_base(),
++        sa.CheckConstraint("turi IN ('kirmasdan', 'begona')", name="ck_messiz_ish_turi"),
++        sa.ForeignKeyConstraint(["machine_id"], ["machine.id"]),
++        sa.ForeignKeyConstraint(["employee_id"], ["employee.id"]),
++        sa.ForeignKeyConstraint(["kechirgan_id"], ["user.id"]),
++        sa.PrimaryKeyConstraint("id"),
++    )
++    op.create_index(
++        "ix_messiz_ish_ochiq",
++        "messiz_ish",
++        ["machine_id", "turi"],
++        postgresql_where=sa.text("qotirilgan_at IS NULL AND NOT is_deleted"),
++    )
++    op.create_index("ix_messiz_ish_hodim", "messiz_ish", ["employee_id", "kun"])
++
++    op.create_table(
++        "messiz_stavka",
++        sa.Column("turi", sa.String(length=10), nullable=False),
++        sa.Column("birlik", sa.String(length=10), nullable=False),
++        sa.Column("narx", sa.Numeric(precision=14, scale=2), nullable=False),
++        sa.Column("amal_boshi", sa.Date(), nullable=False),
++        sa.Column("employee_id", sa.Integer(), nullable=True),
++        sa.Column("yozgan_id", sa.Integer(), nullable=True),
++        *_base(),
++        sa.CheckConstraint("narx >= 0", name="ck_messiz_stavka_narx"),
++        sa.CheckConstraint("turi IN ('kirmasdan', 'begona')", name="ck_messiz_stavka_turi"),
++        sa.CheckConstraint(
++            "birlik IN ('m2', 'detal', 'list', 'mes_m2', 'mes_detal', 'mes_list')", name="ck_messiz_stavka_birlik"
++        ),
++        sa.ForeignKeyConstraint(["employee_id"], ["employee.id"]),
++        sa.ForeignKeyConstraint(["yozgan_id"], ["user.id"]),
++        sa.PrimaryKeyConstraint("id"),
++    )
++    op.create_index(
++        "ix_messiz_stavka_kalit",
++        "messiz_stavka",
++        ["turi", "birlik", "amal_boshi"],
++        unique=True,
++        postgresql_where=sa.text("employee_id IS NULL AND NOT is_deleted"),
++    )
++    op.create_index(
++        "ix_messiz_stavka_hodim",
++        "messiz_stavka",
++        ["turi", "birlik", "employee_id", "amal_boshi"],
++        unique=True,
++        postgresql_where=sa.text("employee_id IS NOT NULL AND NOT is_deleted"),
++    )
++
++    op.create_table(
++        "messiz_tolov",
++        sa.Column("kassa_order_id", sa.Integer(), nullable=False),
++        sa.Column("messiz_ish_id", sa.Integer(), nullable=False),
++        *_base(),
++        sa.ForeignKeyConstraint(["kassa_order_id"], ["kassa_order.id"]),
++        sa.ForeignKeyConstraint(["messiz_ish_id"], ["messiz_ish.id"]),
++        sa.PrimaryKeyConstraint("id"),
++        sa.UniqueConstraint("kassa_order_id"),
++    )
++    op.create_index("ix_messiz_tolov_messiz_ish_id", "messiz_tolov", ["messiz_ish_id"])
++
++    op.create_table(
++        "kdt_haqsiz_skan",
++        sa.Column("scan_id", sa.Integer(), nullable=False),
++        sa.Column("machine_id", sa.Integer(), nullable=False),
++        sa.Column("yozuv_id", sa.String(length=32), nullable=False),
++        sa.Column("kesilgan_at", sa.DateTime(timezone=True), nullable=False),
++        *_base(),
++        sa.ForeignKeyConstraint(["scan_id"], ["scan.id"]),
++        sa.ForeignKeyConstraint(["machine_id"], ["machine.id"]),
++        sa.PrimaryKeyConstraint("id"),
++        sa.UniqueConstraint("scan_id"),
++    )
++
++    op.create_table(
++        "ish_haqi_ushlanma",
++        sa.Column("vedomost_id", sa.Integer(), nullable=False),
++        sa.Column("employee_id", sa.Integer(), nullable=False),
++        sa.Column("sabab", sa.String(length=20), nullable=False),
++        sa.Column("messiz_ish_id", sa.Integer(), nullable=True),
++        sa.Column("summa", sa.Numeric(precision=16, scale=2), nullable=False),
++        *_base(),
++        sa.ForeignKeyConstraint(["vedomost_id"], ["ish_haqi_vedomost.id"], ondelete="CASCADE"),
++        sa.ForeignKeyConstraint(["employee_id"], ["employee.id"]),
++        sa.ForeignKeyConstraint(["messiz_ish_id"], ["messiz_ish.id"]),
++        sa.PrimaryKeyConstraint("id"),
++    )
++    op.create_index("ix_ish_haqi_ushlanma_vedomost_id", "ish_haqi_ushlanma", ["vedomost_id"])
++    op.create_index("ix_ish_haqi_ushlanma_messiz_ish_id", "ish_haqi_ushlanma", ["messiz_ish_id"])
++    op.create_index(
++        "ux_ish_haqi_ushlanma_messiz",
++        "ish_haqi_ushlanma",
++        ["vedomost_id", "messiz_ish_id"],
++        unique=True,
++        postgresql_where=sa.text("messiz_ish_id IS NOT NULL"),
++    )
++
++
++def downgrade() -> None:
++    op.drop_index("ux_ish_haqi_ushlanma_messiz", table_name="ish_haqi_ushlanma")
++    op.drop_index("ix_ish_haqi_ushlanma_messiz_ish_id", table_name="ish_haqi_ushlanma")
++    op.drop_index("ix_ish_haqi_ushlanma_vedomost_id", table_name="ish_haqi_ushlanma")
++    op.drop_table("ish_haqi_ushlanma")
++    op.drop_table("kdt_haqsiz_skan")
++    op.drop_index("ix_messiz_tolov_messiz_ish_id", table_name="messiz_tolov")
++    op.drop_table("messiz_tolov")
++    op.drop_index("ix_messiz_stavka_hodim", table_name="messiz_stavka")
++    op.drop_index("ix_messiz_stavka_kalit", table_name="messiz_stavka")
++    op.drop_table("messiz_stavka")
++    op.drop_index("ix_messiz_ish_hodim", table_name="messiz_ish")
++    op.drop_index("ix_messiz_ish_ochiq", table_name="messiz_ish")
++    op.drop_table("messiz_ish")
++    op.drop_table("kdt_zanjir")
++    op.drop_index("ix_kdt_ish_yozuv_chek", table_name="kdt_ish_yozuv")
++    op.drop_index("ix_kdt_ish_yozuv_belgilash", table_name="kdt_ish_yozuv")
++    op.drop_index("ix_kdt_ish_yozuv_vaqt", table_name="kdt_ish_yozuv")
++    op.drop_index("ix_kdt_ish_yozuv_seq", table_name="kdt_ish_yozuv")
++    op.drop_index("ux_kdt_ish_yozuv", table_name="kdt_ish_yozuv")
++    op.drop_table("kdt_ish_yozuv")
+diff --git a/backend/app/models/__init__.py b/backend/app/models/__init__.py
+index 0bf696f9..20ab1da9 100644
+--- a/backend/app/models/__init__.py
++++ b/backend/app/models/__init__.py
+@@ -1,10 +1,18 @@
+ from app.modules.buxgalteriya.models import BuxQoida, BuxSchyot, BuxYozuv
+ from app.modules.integratsiya.models import IntegInbox, IntegOutbox, KroyKatalog, KroyLoyiha, KroyVersiya
+ from app.modules.kassa.models import KassaHisob, KassaModda, KassaOrder, KassaSmena, KassaTaqsimot
++from app.modules.kdt_ish.models import KdtHaqsizSkan, KdtIshYozuv, KdtZanjir, MessizIsh, MessizStavka, MessizTolov
+ from app.modules.moliya.models import MoliyaDavr, MoliyaMijozShart, MoliyaReja
+ from app.modules.ombor.models import CatalogItem, StockDoc, StockDocLine, StockLot, StockMovement
+ from app.modules.soliq.models import SoliqEsf, SoliqKorxona, SoliqMijoz, SoliqRejim, SoliqSinovOperator
+-from app.modules.tannarx.models import AsbobStavka, IshHaqiQator, IshHaqiVedomost, IshStavka, StanokNarx
++from app.modules.tannarx.models import (
++    AsbobStavka,
++    IshHaqiQator,
++    IshHaqiUshlanma,
++    IshHaqiVedomost,
++    IshStavka,
++    StanokNarx,
++)
+ 
+ from .andon import AndonEvent
+ from .arra import ArraKesim, ArraTig, MachineSawStat
+@@ -65,6 +73,7 @@ __all__ = [
+     "BuxYozuv",
+     "IshHaqiQator",
+     "IshHaqiVedomost",
++    "IshHaqiUshlanma",
+     "IshStavka",
+     "AsbobStavka",
+     "StanokNarx",
+@@ -76,6 +85,12 @@ __all__ = [
+     "KassaOrder",
+     "KassaSmena",
+     "KassaTaqsimot",
++    "KdtHaqsizSkan",
++    "KdtIshYozuv",
++    "KdtZanjir",
++    "MessizIsh",
++    "MessizStavka",
++    "MessizTolov",
+     "IntegOutbox",
+     "KroyKatalog",
+     "KroyLoyiha",
+diff --git a/backend/app/modules/buxgalteriya/services.py b/backend/app/modules/buxgalteriya/services.py
+index 131a9de9..6d7c6b8a 100644
+--- a/backend/app/modules/buxgalteriya/services.py
++++ b/backend/app/modules/buxgalteriya/services.py
+@@ -103,6 +103,9 @@ async def _kassa(db: AsyncSession, q: dict[str, str], today: date) -> list[Maqsa
+                 leg["dan"] = H
+         elif o.tur == "kirim" and o.maqsad in ("avans", "tolov", "qarz", "sotuv"):
+             out.append(Maqsad(g, d, H, "4010", s, izoh, o.client_id, kontr))
++        elif o.tur == "kirim" and o.maqsad == "messiz":
++            # KDT: arrachi MES siz ish uchun to'ladi — buxgalter tasdiqlagan «messiz» schyoti (ushlanma bilan bir xil)
++            out.append(Maqsad(g, d, H, q.get("messiz", q.get("kirim:boshqa", "9390")), s, izoh, None, kontr))
+         elif o.tur == "kirim":
+             out.append(
+                 Maqsad(g, d, H, q.get("farq:ortiqcha" if o.maqsad == "farq" else "kirim:boshqa", "9390"), s, izoh)
+@@ -151,6 +154,23 @@ async def _buyurtmalar(db: AsyncSession) -> list[Maqsad]:
+                 f"ishhaqi:{h.vedomost_id}", h.sana, "2010", "6710", h.summa, f"{h.no}: ish haqi", None, _nom(h.hodim)
+             )
+         )
++    # Ish haqidan ushlanma (KDT: MES siz qilingan ish): D 6710 — K «messiz» qoidasi. Schyotni BUXGALTER tasdiqlaydi
++    # (egasining qarori 2026-12-17); tasdiqlanmagan bo'lsa ushlanma ham bo'lmaydi (`kdt_ish.ushlanmaga`)
++    ushlanma_schyot = (await qoidalar(db)).get("messiz")
++    if ushlanma_schyot:
++        for h in await tannarx.ushlanmalar(db):
++            out.append(
++                Maqsad(
++                    f"ushlanma:{h.vedomost_id}",
++                    h.sana,
++                    "6710",
++                    ushlanma_schyot,
++                    h.summa,
++                    f"{h.no}: ushlanma (MES siz ish)",
++                    None,
++                    _nom(h.hodim),
++                )
++            )
+     for o in orders:
+         if o.advance_payment:
+             izoh = f"{o.number}: kassagacha to'lov"
+@@ -519,8 +539,14 @@ async def nazorat(db: AsyncSession) -> list[Nazorat]:
+     pnl_emas = await kassa.pnl_emas_moddalar(db)
+     tolangan = sum((o.summa for o in await kassa.orderlar_davr(db) if o.tur == "chiqim" and o.turkum in pnl_emas), _0)
+     hisoblangan = sum((h.summa for h in await tannarx.hisoblangan(db)), _0)
++    ushlangan = sum((h.summa for h in await tannarx.ushlanmalar(db)), _0)
+     out.append(
+-        Nazorat("6710 — ish haqi qarzi", -await saldo(db, "6710"), hisoblangan - tolangan, "Vedomost − kassa to'lovi")
++        Nazorat(
++            "6710 — ish haqi qarzi",
++            -await saldo(db, "6710"),
++            hisoblangan - ushlangan - tolangan,
++            "Vedomost − ushlanma − kassa to'lovi",
++        )
+     )
+     out.append(
+         Nazorat(
+diff --git a/backend/app/modules/kassa/services.py b/backend/app/modules/kassa/services.py
+index 271a2efb..d164206b 100644
+--- a/backend/app/modules/kassa/services.py
++++ b/backend/app/modules/kassa/services.py
+@@ -29,7 +29,9 @@ from app.modules.kassa.models import (
+ )
+ from app.modules.ombor import service as ombor
+ 
+-KIRIM_MAQSAD = ("avans", "tolov", "qarz", "sotuv", "boshqa")
++#: `messiz` — arrachi KDT stanogida MES siz qilingan ish uchun to'ladi (faqat `/messiz-ish/{id}/tolov` orqali,
++#: `MessizTolov` bilan bog'lanadi; umumiy kassa formasi `KirimIn` uni bermaydi)
++KIRIM_MAQSAD = ("avans", "tolov", "qarz", "sotuv", "boshqa", "messiz")
+ CHIQIM_MAQSAD = ("taminotchi", "xarajat", "qaytarish", "inkassatsiya", "boshqa")
+ _Q = Decimal("0.01")
+ 
+diff --git a/backend/app/modules/kdt_ish/__init__.py b/backend/app/modules/kdt_ish/__init__.py
+new file mode 100644
+index 00000000..1fe6428f
+--- /dev/null
++++ b/backend/app/modules/kdt_ish/__init__.py
+@@ -0,0 +1 @@
++"""KDT pilniy sentr (avtomatik arra markazi) plagini: ish jurnali, MES siz ish va ishlar navbati."""
+diff --git a/backend/app/modules/kdt_ish/chek.py b/backend/app/modules/kdt_ish/chek.py
+new file mode 100644
+index 00000000..132e6fab
+--- /dev/null
++++ b/backend/app/modules/kdt_ish/chek.py
+@@ -0,0 +1,147 @@
++"""Stanok cheki — MES cheki maketida (`services/labels.render_label_png`), 80×60 mm, 203 dpi (egasi, 2026-12-17).
++
++Egasi: «MES tizimidagi ish kesilsa ham, tizimsiz kesilsa ham chek chiqsin va har birining id si tizimga yozilsin —
++muammo bo'lsa detallar bo'yicha tizimdan qaytadan chiqarib, cheklarini yopishtirib berishimiz kerak». «Bizga o'zimizni
++chek kerak — MES cheki (MX kroyda qanday chiqsa). MES yoqilmasdan ishlansa ham stanokdan MES tizimimiz qabul qiladigan
++chek chiqishi kerak.»
++
++Stanokda MES detali MES siz kesilsa plagin MES ning O'ZI chizgan chekini chiqaradi (`bridge_kdt_cheklar_oldindan` —
++sanasiz PNG oldindan yuklanadi). Bu modul — qolgan holat (begona fayl yoki MES nusxasi topilmagan): o'sha maket,
++QR esa plagin yozgan `chek` (`MXKDT:<yozuv_id>` yoki MES nusxasi). Plagindagi `Chek.cs` `Chiz` bilan bir xil joylashuv:
++logo, N<label>, ID, loyiha, o'lcham, detal nomi, holat qatori («MES SIZ · stanok · № seq»), material, sana; o'ngda QR
++(40;1 mm, 16 mm) va eskiz. MES «Cheklar» sahifasidan qayta chiqarish uchun stanok printer agentiga PNG bo'lib boradi.
++"""
++
++from dataclasses import dataclass
++from datetime import datetime
++from typing import Any
++
++from PIL import Image, ImageDraw
++
++from app.services.labels import SANA_JOYI, _canvas, _font, _n, _paste_logo, _to_1bit_png
++
++
++@dataclass
++class ChekData:
++    #: QR matni: MES nusxasi QR'i yoki `MXKDT:<yozuv_id>`
++    qr: str
++    #: Jurnal raqami (stanokda o'suvchi) — MES da qidirish uchun «№ 12345»
++    seq: int
++    vaqt: datetime
++    stanok: str
++    uzunlik: float
++    eni: float
++    material: str
++    qalinlik: float
++    fayl: str
++    buyurtma: str
++    label: int
++    #: `True` — detal MES buyurtmasiniki (lekin MES siz kesilgan)
++    mesniki: bool
++    #: MES ga kirmasdan kesilgan
++    mes_siz: bool
++    arrachi: str = ""
++    #: MES dan (buyurtma + label bo'yicha topilsa): detal va loyiha nomi, nusxa raqami/soni, tekstura
++    nom: str = ""
++    loyiha: str = ""
++    nusxa_no: int = 0
++    soni: int = 0
++    tekstura: bool = False
++
++
++def render_chek_png(d: ChekData) -> bytes:  # noqa: C901 — chiziqli layout kodi (labels.render_label_png kabi)
++    """MES cheki maketi: chap ustun matnlar, o'ngda QR (tepada) va eskiz (uzun tomon vertikal)."""
++    import qrcode
++
++    img, draw, mm = _canvas()
++
++    def text(
++        x: float, y: float, t: str, size_mm: float, bold: bool = False, anchor: str = "la", max_mm: float | None = None
++    ) -> None:
++        font = _font(size_mm, bold)
++        if max_mm is not None:
++            while t and draw.textlength(t, font=font) > max_mm * mm:
++                t = t[:-1]
++        if t:
++            draw.text((x * mm, y * mm), t, fill="black", font=font, anchor=anchor)
++
++    if not _paste_logo(img, width_mm=22, xy=(3 * mm, 1 * mm)):
++        text(5, 1, "MEBELIX", 4, bold=True)
++
++    if d.label:
++        text(26, 1.2, f"N{d.label}", 5.0, bold=True)
++        if d.nusxa_no and d.soni > 1:
++            text(26, 6.4, f"{d.nusxa_no}/{d.soni}", 3.0, bold=True)
++    elif d.nusxa_no and d.soni > 1:
++        text(26, 2.5, f"{d.nusxa_no}/{d.soni}", 4.0, bold=True)
++
++    # ID = QR matni — labels.py dagi qoida: sig'guncha kichrayadi, baribir sig'masa BOSHIDAN qisqaradi
++    id_text = d.qr
++    id_size = next(
++        (s for s in (2.7, 2.4, 2.2, 2.0, 1.8, 1.6) if draw.textlength(id_text, font=_font(s)) <= 34 * mm), 1.6
++    )
++    while len(id_text) > 1 and draw.textlength(id_text, font=_font(id_size)) > 34 * mm:
++        id_text = id_text[1:]
++    text(5, 9.5, id_text, id_size)
++
++    fayl_nomi = d.fayl.rsplit(".", 1)[0] if d.fayl.lower().endswith(".xml") else d.fayl
++    text(5, 13.5, d.loyiha or d.buyurtma or fayl_nomi, 3.3, bold=True, max_mm=34)
++    if d.uzunlik and d.eni:
++        text(28, 24, f"{_n(d.uzunlik)} x {_n(d.eni)}", 4.6, bold=True, anchor="ma")
++    text(5, 36.5, d.nom or fayl_nomi, 3.3, bold=True, max_mm=44)
++    if d.arrachi:
++        text(5, 41.5, f"Arrachi: {d.arrachi}", 2.9, max_mm=47)
++    belgi = "MES SIZ" if d.mes_siz else "BEGONA FAYL" if not d.mesniki else "STANOK"
++    text(5, 45.3, f"{belgi} · {d.stanok}" + (f" · № {d.seq}" if d.seq else ""), 2.9, max_mm=47)
++    mat = d.material.strip()
++    if d.qalinlik and _n(d.qalinlik) not in mat:
++        mat = f"{mat} {_n(d.qalinlik)}".strip()
++    text(5, 49, mat, 2.9, bold=True, max_mm=36 if d.tekstura else 50)
++    if d.tekstura:
++        text(42, 49, "TEKSTURA", 2.6, bold=True)
++    sx, sy, smm = SANA_JOYI
++    text(sx, sy, d.vaqt.strftime("%Y.%m.%d %H:%M"), smm, anchor="ra")
++
++    # QR — 16 mm, (40;1) mm; NEAREST, butun piksel modul (skanerga keskin)
++    qr = qrcode.QRCode(border=0, box_size=1, error_correction=qrcode.constants.ERROR_CORRECT_M)
++    qr.add_data(d.qr)
++    qr.make(fit=True)
++    q_img = qr.make_image(fill_color="black", back_color="white").convert("RGB")
++    qr_px = 16 * mm
++    modul = max(1, qr_px // int(q_img.size[0]))
++    q_img = q_img.resize((int(q_img.size[0]) * modul, int(q_img.size[1]) * modul), Image.Resampling.NEAREST)
++    img.paste(q_img, (40 * mm + (qr_px - int(q_img.size[0])) // 2, 1 * mm + (qr_px - int(q_img.size[1])) // 2))
++
++    # Eskiz: uzun tomon vertikal; en pastda, uzunlik o'ngda aylantirilgan (labels.py bilan bir xil o'lchamlar)
++    if d.uzunlik and d.eni:
++        uzun, qisqa = max(d.uzunlik, d.eni), min(d.uzunlik, d.eni)
++        off, bt = int(1 * mm), max(2, int(0.6 * mm))
++        area_x, area_y, area_w, area_h = int(58.5 * mm), 3 * mm, 15 * mm, 46 * mm
++        bh = area_h
++        bw = max(5 * mm, int(bh * qisqa / uzun))
++        if bw > area_w:
++            bw = area_w
++            bh = min(area_h, int(bw * uzun / qisqa))
++        bx, by = area_x + (area_w - bw) // 2, area_y
++        draw.rectangle((bx, by, bx + bw, by + bh), outline="black", width=2)
++        draw.text(
++            (bx + bw // 2, by + bh + off + bt + int(0.6 * mm)),
++            _n(qisqa),
++            fill="black",
++            font=_font(3.2, bold=True),
++            anchor="ma",
++        )
++        vt, vfont = _n(uzun), _font(3.2, bold=True)
++        vbb = draw.textbbox((0, 0), vt, font=vfont)
++        vimg: Any = Image.new("RGB", (int(vbb[2]) + 2, int(vbb[3]) + 2), "white")
++        vdraw = ImageDraw.Draw(vimg)
++        vdraw.fontmode = "1"
++        vdraw.text((1, 1), vt, fill="black", font=vfont)
++        vimg = vimg.rotate(90, expand=True)
++        vx = min(bx + bw + off + bt + int(0.6 * mm), int(img.width) - int(vimg.width) - 1)
++        img.paste(vimg, (vx, by + (bh - int(vimg.height)) // 2))
++
++    return _to_1bit_png(img)
++
++
++__all__ = ["ChekData", "render_chek_png"]
+diff --git a/backend/app/modules/kdt_ish/models.py b/backend/app/modules/kdt_ish/models.py
+new file mode 100644
+index 00000000..7da616c2
+--- /dev/null
++++ b/backend/app/modules/kdt_ish/models.py
+@@ -0,0 +1,212 @@
++"""KDT pilniy sentr plagini jurnali va MES siz qilingan ish (egasining qarori 2026-12-17).
++
++Qoidalar (egasi):
++- Stanok MES siz ham ishlaydi — KDT hech qachon to'silmaydi. MES arrachi plaginga kirganda yoqiladi va KDT
++  yopilguncha ishlaydi.
++- Plagin stanokdagi HAR ishni (list, detal, daqiqalik arra statistikasi, soniyalik holat — OYY) o'z jurnaliga
++  yozadi (stanokda 1 oy saqlanadi). Arrachi kirgach jurnal shu yerga keladi (`POST /bridge-agents/kdt-ish`).
++- MES ga kirilmasdan qilingan ish uchun haq to'lanmaydi va u KEYIN KIRGAN arrachining hisobiga yoziladi:
++  MES belgilagan stavka (m², detal, list) bo'yicha baholanadi, kassaga to'lanmasa — ish haqidan ushlanadi.
++- MES ga kirib turib MES ga tegishli bo'lmagan (begona) fayl kesilsa ham — xuddi shunday.
++- MES buyurtmasining MES siz kesilgan detallari MES da «kesildi» deb belgilanadi (haqsiz skan).
++"""
++
++from datetime import date, datetime
++from decimal import Decimal
++from typing import Any
++
++from sqlalchemy import BigInteger, CheckConstraint, Date, DateTime, ForeignKey, Index, Numeric, String, text
++from sqlalchemy.dialects.postgresql import JSONB
++from sqlalchemy.orm import Mapped, mapped_column
++
++from app.models.base import BaseModel
++
++#: MES siz ish turlari: `kirmasdan` — arrachi MES ga kirmagan paytdagi HAR ish; `begona` — arrachi kirgan,
++#: lekin MES ga tegishli bo'lmagan fayl (fleshka, Telegram ...) kesilgan
++MESSIZ_TURLARI = ("kirmasdan", "begona")
++#: Stavka birliklari. `mes_*` — MES buyurtmasining (MES siz kesilgan) detallari/listlari: ular MES da baribir
++#: «kesildi» bo'ladi va egasining qarori bilan (2026-12-17) USHLANMAYDI — stavka yo'q bo'lsa 0. Moliya ularga
++#: narx faqat chora (shtraf) sifatida qo'yadi: hammaga yoki qayta-qayta buzgan arrachiga alohida
++MESSIZ_BIRLIKLAR = ("m2", "detal", "list", "mes_m2", "mes_detal", "mes_list")
++#: Stavkasi yozilmagan bo'lsa 0 deb olinadigan birliklar (qolganlariga stavka shart — jim nol bo'lmasin)
++MESSIZ_NOL_BIRLIKLAR = ("mes_m2", "mes_detal", "mes_list")
++#: Chek QR'i: MES nusxasi bo'lmagan detalga plagin o'zi chiqargan chek (`MXKDT:` + jurnal yozuvi id si)
++CHEK_PREFIKS = "MXKDT:"
++
++
++class KdtIshYozuv(BaseModel):
++    """Plagin jurnalining bitta yozuvi — o'zgarmagan holda (`malumot`), zanjir tekshiruvi natijasi bilan.
++
++    Zanjir (plagin `Hisob.cs`): `xesh = sha256(oldingi + "|" + m)[:32]`, `m` — yozuvning JSON matni (aynan
++    plagin yozgani), `m` ichida `oldingi` — oldingi yozuvning xeshi. Plagin fayli o'chirilsa/tahrirlansa
++    keyingi yozuv `zanjir_ok=false` bo'ladi va `KdtZanjir.uzilishlar` oshadi (admin ko'radi)."""
++
++    __tablename__ = "kdt_ish_yozuv"
++    __table_args__ = (
++        Index("ux_kdt_ish_yozuv", "machine_id", "yozuv_id", unique=True),
++        Index("ix_kdt_ish_yozuv_seq", "machine_id", "seq"),
++        Index("ix_kdt_ish_yozuv_vaqt", "machine_id", "vaqt"),
++        #: MES siz kesilgan MES buyurtmasi detallari — «kesildi» belgisi kutilmoqda (`service.belgila`)
++        Index(
++            "ix_kdt_ish_yozuv_belgilash",
++            "machine_id",
++            "seq",
++            postgresql_where=text("tur = 'detal' AND NOT mes AND natija IS NULL"),
++        ),
++        #: Chek bo'yicha qidiruv (yorliqdagi QR skanlansa) — «tizimdan qayta chiqarib yopishtirish» (egasi)
++        Index("ix_kdt_ish_yozuv_chek", "chek", postgresql_where=text("chek IS NOT NULL")),
++    )
++
++    machine_id: Mapped[int] = mapped_column(ForeignKey("machine.id"), kw_only=True)
++    agent_id: Mapped[int | None] = mapped_column(ForeignKey("bridge_agent.id"), default=None, kw_only=True)
++    #: Plagin bergan id (uuid hex) — takror yuborish shu bo'yicha tashlanadi
++    yozuv_id: Mapped[str] = mapped_column(String(32), kw_only=True)
++    seq: Mapped[int] = mapped_column(BigInteger, kw_only=True)
++    #: Stanokda yozilgan vaqt (plagin soati; kelajakka ketgan bo'lsa — server vaqti)
++    vaqt: Mapped[datetime] = mapped_column(DateTime(timezone=True), kw_only=True)
++    #: list | list_tugadi | detal | stat | holat | mes_kirish | mes_chiqish | plaginsiz_kesim
++    tur: Mapped[str] = mapped_column(String(20), kw_only=True)
++    #: Yozilgan paytda arrachi MES ga kirgan edimi
++    mes: Mapped[bool] = mapped_column(kw_only=True)
++    #: Plagin aytgan arrachi (FK EMAS: plagin xato id yuborsa butun partiya yiqilmasin — tekshiruv `service` da)
++    arrachi_id: Mapped[int | None] = mapped_column(default=None, kw_only=True)
++    xesh: Mapped[str] = mapped_column(String(32), kw_only=True)
++    oldingi: Mapped[str] = mapped_column(String(32), kw_only=True)
++    zanjir_ok: Mapped[bool] = mapped_column(kw_only=True)
++    malumot: Mapped[dict[str, Any]] = mapped_column(JSONB, default_factory=dict, kw_only=True)
++    #: Qayta ishlash natijasi (masalan «belgilandi: QR…», «rad: E004 …») — diagnostika
++    natija: Mapped[str | None] = mapped_column(String(300), default=None, kw_only=True)
++    #: `detal`: stanokda chiqqan chekning QR'i — MES nusxasi QR'i yoki `MXKDT:<yozuv_id>` (plagin o'z chegi).
++    #: Egasi (2026-12-17): har kesilgan detalga chek chiqadi va uning id si tizimda turadi
++    chek: Mapped[str | None] = mapped_column(String(120), default=None, kw_only=True)
++
++
++class KdtZanjir(BaseModel):
++    """Stanok bo'yicha jurnal zanjirining oxirgi nuqtasi va uzilishlar hisobi."""
++
++    __tablename__ = "kdt_zanjir"
++
++    machine_id: Mapped[int] = mapped_column(ForeignKey("machine.id"), unique=True, kw_only=True)
++    oxirgi_seq: Mapped[int] = mapped_column(BigInteger, default=0, kw_only=True)
++    oxirgi_xesh: Mapped[str] = mapped_column(String(32), default="", kw_only=True)
++    uzilishlar: Mapped[int] = mapped_column(default=0, kw_only=True)
++    oxirgi_uzilish_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, kw_only=True)
++    oxirgi_uzilish: Mapped[str | None] = mapped_column(String(300), default=None, kw_only=True)
++    oxirgi_qabul_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, kw_only=True)
++
++
++class MessizIsh(BaseModel):
++    """MES siz qilingan ish — bitta «hisob» (baholanadi, kassaga to'lanadi yoki ish haqidan ushlanadi).
++
++    `kirmasdan`: stanokda arrachi kirmagan davr. Shu davr OCHIQ qator bo'lib yig'iladi (`employee_id` NULL), keyingi
++    `mes_kirish` uni yopadi va kirgan arrachiga yozadi (`kun` — kirgan kun). KDT kirilmasdan yopilib, hech kim
++    kirmasa — qator egasiz qoladi, direktor egasini belgilaydi yoki kechiradi.
++    `begona`: kirgan arrachi MES ga tegishli bo'lmagan faylni kesdi — arrachi × kun bo'yicha bitta qator.
++
++    Summa — MES stavkasi (`MessizStavka`) bo'yicha, qator har o'zgarganda qayta hisoblanadi; vedomost tasdiqlanganda
++    yoki kechirilganda qotadi (`qotirilgan_at`) — keyin kelgan yozuv yangi qatorga tushadi.
++    To'langan summa saqlanmaydi: kassa jurnalidan hisoblanadi (`MessizTolov` + storno)."""
++
++    __tablename__ = "messiz_ish"
++    __table_args__ = (
++        CheckConstraint("turi IN ('kirmasdan', 'begona')", name="ck_messiz_ish_turi"),
++        Index(
++            "ix_messiz_ish_ochiq",
++            "machine_id",
++            "turi",
++            postgresql_where=text("qotirilgan_at IS NULL AND NOT is_deleted"),
++        ),
++        Index("ix_messiz_ish_hodim", "employee_id", "kun"),
++    )
++
++    machine_id: Mapped[int] = mapped_column(ForeignKey("machine.id"), kw_only=True)
++    turi: Mapped[str] = mapped_column(String(10), kw_only=True)
++    employee_id: Mapped[int | None] = mapped_column(ForeignKey("employee.id"), default=None, kw_only=True)
++    #: Hisob kuni (Toshkent): `kirmasdan` — arrachi kirgan kun, `begona` — ish kuni. Vedomost davri shu bo'yicha
++    kun: Mapped[date] = mapped_column(Date, kw_only=True)
++    dan: Mapped[datetime] = mapped_column(DateTime(timezone=True), kw_only=True)
++    gacha: Mapped[datetime] = mapped_column(DateTime(timezone=True), kw_only=True)
++    #: MES ga tegishli bo'lmagan (begona) fayllardan
++    list_soni: Mapped[int] = mapped_column(default=0, kw_only=True)
++    detal_soni: Mapped[int] = mapped_column(default=0, kw_only=True)
++    m2: Mapped[Decimal] = mapped_column(Numeric(12, 3), default=Decimal(0), kw_only=True)
++    #: MES buyurtmasi fayllaridan (faqat `kirmasdan`)
++    mes_list_soni: Mapped[int] = mapped_column(default=0, kw_only=True)
++    mes_detal_soni: Mapped[int] = mapped_column(default=0, kw_only=True)
++    mes_m2: Mapped[Decimal] = mapped_column(Numeric(12, 3), default=Decimal(0), kw_only=True)
++    #: Kesilgan fayllar nomi (ko'pi bilan 50 ta) — direktor va arrachi nima kesilganini ko'rsin
++    fayllar: Mapped[list[str]] = mapped_column(JSONB, default_factory=list, kw_only=True)
++    summa: Mapped[Decimal] = mapped_column(Numeric(16, 2), default=Decimal(0), kw_only=True)
++    #: Hajmi bor birliklardan birortasiga stavka yo'q — vedomost yaratilmaydi (jim nol bo'lmasin)
++    stavkasiz: Mapped[bool] = mapped_column(default=False, kw_only=True)
++    #: `kirmasdan`: davr yopilgan (arrachi kirgan) payt va o'sha `mes_kirish` yozuvi
++    yopilgan_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, kw_only=True)
++    kirish_yozuv_id: Mapped[str | None] = mapped_column(String(32), default=None, kw_only=True)
++    #: Tasdiqlangan vedomostga kirgan yoki kechirilgan — endi o'zgarmaydi
++    qotirilgan_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, kw_only=True)
++    kechirildi_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, kw_only=True)
++    kechirgan_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"), default=None, kw_only=True)
++    kechirish_izoh: Mapped[str | None] = mapped_column(String(300), default=None, kw_only=True)
++
++
++class MessizStavka(BaseModel):
++    """MES siz ish narxi (so'm / birlik) — moliya belgilaydi, `amal_boshi` dan (tarix, `IshStavka` kabi).
++
++    `employee_id` bo'lsa — faqat shu arrachiga (qayta-qayta MES ga kirmay ishlagan arrachiga chora/shtraf, egasi
++    2026-12-17); bo'lmasa — hammaga. Arrachining o'z stavkasi bo'lsa u umumiydan ustun."""
++
++    __tablename__ = "messiz_stavka"
++    __table_args__ = (
++        CheckConstraint("narx >= 0", name="ck_messiz_stavka_narx"),
++        CheckConstraint("turi IN ('kirmasdan', 'begona')", name="ck_messiz_stavka_turi"),
++        CheckConstraint(
++            "birlik IN ('m2', 'detal', 'list', 'mes_m2', 'mes_detal', 'mes_list')", name="ck_messiz_stavka_birlik"
++        ),
++        Index(
++            "ix_messiz_stavka_kalit",
++            "turi",
++            "birlik",
++            "amal_boshi",
++            unique=True,
++            postgresql_where=text("employee_id IS NULL AND NOT is_deleted"),
++        ),
++        Index(
++            "ix_messiz_stavka_hodim",
++            "turi",
++            "birlik",
++            "employee_id",
++            "amal_boshi",
++            unique=True,
++            postgresql_where=text("employee_id IS NOT NULL AND NOT is_deleted"),
++        ),
++    )
++
++    turi: Mapped[str] = mapped_column(String(10), kw_only=True)
++    birlik: Mapped[str] = mapped_column(String(10), kw_only=True)
++    narx: Mapped[Decimal] = mapped_column(Numeric(14, 2), kw_only=True)
++    amal_boshi: Mapped[date] = mapped_column(Date, kw_only=True)
++    employee_id: Mapped[int | None] = mapped_column(ForeignKey("employee.id"), default=None, kw_only=True)
++    yozgan_id: Mapped[int | None] = mapped_column(ForeignKey("user.id"), default=None, kw_only=True)
++
++
++class MessizTolov(BaseModel):
++    """Kassa kirim orderi (`maqsad='messiz'`) qaysi MES siz ish uchun. Order bilan BIR tranzaksiyada yoziladi;
++    storno orderi bu yerga yozilmaydi — u `kassa_order.storno_of_id` orqali topiladi."""
++
++    __tablename__ = "messiz_tolov"
++
++    kassa_order_id: Mapped[int] = mapped_column(ForeignKey("kassa_order.id"), unique=True, kw_only=True)
++    messiz_ish_id: Mapped[int] = mapped_column(ForeignKey("messiz_ish.id"), index=True, kw_only=True)
++
++
++class KdtHaqsizSkan(BaseModel):
++    """MES siz kesilgan MES buyurtmasi detali uchun yozilgan skan: progress uchun (detal ARRA dan o'tdi), ish haqiga
++    KIRMAYDI (`tannarx.skan_haqlari` bu jadvaldagi skanlarni tashlaydi)."""
++
++    __tablename__ = "kdt_haqsiz_skan"
++
++    scan_id: Mapped[int] = mapped_column(ForeignKey("scan.id"), unique=True, kw_only=True)
++    machine_id: Mapped[int] = mapped_column(ForeignKey("machine.id"), kw_only=True)
++    #: Jurnal yozuvi (`KdtIshYozuv.yozuv_id`) — detal stanokda aslida qachon kesilgani shu yerda
++    yozuv_id: Mapped[str] = mapped_column(String(32), kw_only=True)
++    kesilgan_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), kw_only=True)
+diff --git a/backend/app/modules/kdt_ish/routes.py b/backend/app/modules/kdt_ish/routes.py
+new file mode 100644
+index 00000000..3ea115c5
+--- /dev/null
++++ b/backend/app/modules/kdt_ish/routes.py
+@@ -0,0 +1,961 @@
++"""KDT pilniy sentr plagini API (egasining qarori 2026-12-17).
++
++Plagin (agent tokeni, Bearer — `bridge_agents._arra_machine`):
++- `POST /bridge-agents/kdt-ish` — ish jurnali (MES siz ish ham), zanjir tekshiruvi bilan. HAR DOIM 200 (zanjir
++  uzilgan bo'lsa ham): plagin 200 olmaguncha yuborishni to'xtatmaydi, uzilish esa adminga ko'rinadi.
++- `GET /bridge-agents/kdt-ishlar` — shu arra uchun ishlar navbati (prioritet, mijoz nomi, KDT fayllari).
++- `GET /bridge-agents/kdt-ishlar/{order_id}/fayl/{file_id}` — KDT ish faylini yuklab olish.
++
++Moliya (direktor, moliyachi; to'lov — kassir ham): `/messiz-ish/...` — MES siz ish, stavkalar, kechirish,
++egasini belgilash, kassaga to'lov, stanok jurnali zanjiri holati.
++"""
++
++import logging
++from datetime import date, datetime, timedelta
++from decimal import Decimal
++from pathlib import Path
++from typing import Annotated, Any, Literal
++
++from fastapi import APIRouter, Depends, Header, HTTPException, Request
++from fastapi.responses import FileResponse
++from pydantic import BaseModel, ConfigDict, Field
++from sqlalchemy import case, func, or_, select
++
++from app.api.deps import SessionDep, client_ip, require_roles
++from app.api.routes.bridge_agents import _arra_machine
++from app.core.config import TASHKENT_TZ, upload_root
++from app.core.ws import ws_manager
++from app.crud import log_action
++from app.models import (
++    BridgeAgent,
++    Client,
++    Employee,
++    Machine,
++    Order,
++    OrderFile,
++    Part,
++    PartInstance,
++    PartRoute,
++    Scan,
++    User,
++)
++from app.models.enums import FileKind, OrderStatus, UserRole
++from app.models.order import PRIORITY_RANK
++from app.modules.kassa import services as kassa
++from app.modules.kdt_ish import service as s
++from app.modules.kdt_ish.models import KdtZanjir, MessizIsh, MessizStavka, MessizTolov
++
++log = logging.getLogger(__name__)
++bridge_router = APIRouter(prefix="/bridge-agents", tags=["bridge-agents"])
++router = APIRouter(prefix="/messiz-ish", tags=["messiz-ish"])
++
++MoliyaUser = Annotated[User, Depends(require_roles(UserRole.DIRECTOR, UserRole.MOLIYACHI))]
++DirektorUser = Annotated[User, Depends(require_roles(UserRole.DIRECTOR))]
++KassaUser = Annotated[User, Depends(require_roles(UserRole.DIRECTOR, UserRole.MOLIYACHI, UserRole.KASSIR))]
++
++#: KDT import oynasi qabul qiladigan fayl turlari (KDT: «*.kdtsaw;*.xml;*.txt;*.saw;*.ptx;*.job;*.mcut»)
++KDT_KENGAYTMALAR = (".kdtsaw", ".xml", ".txt", ".saw", ".ptx", ".job", ".mcut")
++
++
++# ───────────────────────── plagin: jurnal ─────────────────────────
++class KdtIshPush(BaseModel):
++    #: Plagin jurnal fayli qatorlari: `{"m": "<yozuv JSON matni>", "h": "<xesh>"}`. Har biri `service._tahlil`
++    #: da tekshiriladi — buzuq qator butun partiyani 422 qilib plagin navbatini to'smasin (`buzuq` da sanaladi)
++    yozuvlar: Annotated[list[Any], Field(max_length=500)]
++
++
++class KdtIshNatija(BaseModel):
++    qabul: int
++    takror: int
++    buzuq: int
++    zanjir: Literal["ok", "uzilgan"]
++    uzilishlar: int
++    oxirgi_seq: int
++    belgilandi: int = 0
++    xatolar: list[str] = []
++
++
++@bridge_router.post("/kdt-ish", response_model=KdtIshNatija, operation_id="bridge_kdt_ish")
++async def bridge_kdt_ish(db: SessionDep, body: KdtIshPush, authorization: str = Header(default="")) -> KdtIshNatija:
++    """KDT plaginining ish jurnali: list, detal, daqiqalik arra statistikasi, holat (OYY), MES ga kirish/chiqish.
++
++    Yozuv `id` si bo'yicha takror jimgina tashlanadi (plagin javob ololmasa qayta yuboradi). `stat` — tig' hisobi
++    (`/kdt-stats` bilan bir xil yo'l), `holat` — `andon_event` (OYY oraliqlari), arrachi kirmagan paytdagi va
++    begona fayl ishi — MES siz ish (`messiz_ish`). Arrachi kirgan bo'lsa MES siz kesilgan MES detallari shu
++    yerda «kesildi» qilinadi (haqsiz skan)."""
++    agent, machine, _post = await _arra_machine(db, authorization)
++    agent_id, agent_name, machine_id = agent.id, agent.name, machine.id
++    n, z = await s.qabul_qil(db, machine, agent_id, body.yozuvlar)
++    uzilishlar_jami = z.uzilishlar
++    await db.commit()
++    # Jurnal saqlandi — qolgani qo'shimcha: xatosi (Redis, WS) javobni 500 qilmasin, aks holda plagin saqlangan
++    # partiyani cheksiz qayta yuboradi. `belgila` keyingi partiyada qayta urinadi.
++    belgilandi = 0
++    try:
++        if n.bloklandi:
++            await ws_manager.publish("arra.tig", {"machine_id": machine_id, "bloklangan": True}, machine_id=machine_id)
++        if n.faol:
++            await s.faollik(db, machine_id)
++        if n.jonli:
++            await s.jonli(db, machine_id, agent_id)
++        belgilandi = await s.belgila(db, machine_id, agent_id, agent_name)
++    except Exception:
++        log.exception("kdt-ish: jurnal saqlandi, qo'shimcha ishda xato (stanok %s)", machine_id)
++        await db.rollback()
++    return KdtIshNatija(
++        qabul=n.qabul,
++        takror=n.takror,
++        buzuq=n.buzuq,
++        zanjir="uzilgan" if n.uzilishlar else "ok",
++        uzilishlar=uzilishlar_jami,
++        oxirgi_seq=n.oxirgi_seq,
++        belgilandi=belgilandi,
++        xatolar=n.xatolar[:20],
++    )
++
++
++# ───────────────────────── plagin: ishlar navbati ─────────────────────────
++class KdtIshFayl(BaseModel):
++    id: int
++    nom: str
++    hajm: int | None
++    sha256: str
++    material: str
++
++
++class KdtNavbatIsh(BaseModel):
++    navbat: int
++    order_id: int
++    raqam: str
++    loyiha: str
++    mijoz: str
++    prioritet: str
++    muddat: date | None
++    bugun_muddat: bool
++    bajarildi: int
++    jami: int
++    fayllar: list[KdtIshFayl]
++
++
++class KdtIshlarRead(BaseModel):
++    stanok: str
++    bugun: date
++    ishlar: list[KdtNavbatIsh]
++
++
++def _kdt_fayli(f: OrderFile) -> bool:
++    meta = f.meta or {}
++    return str(meta.get("guruh") or "").lower() == "saw" and Path(f.filename).suffix.lower() in KDT_KENGAYTMALAR
++
++
++async def _navbat(db: SessionDep, machine: Machine, post_id: int) -> list[tuple[Order, str, int, int]]:
++    """Shu arradagi ochiq ishlar — terminalning «nima keyin» ro'yxati bilan BIR XIL tartib va shart
++    (`terminal.read_terminal_orders`): PRODUCTION, shu postning yoqilgan marshruti (shu stanokka yoki
++    biriktirilmagan), SHOSHILINCH birinchi, keyin muddat. Tugaganlari (hamma nusxa chek/skan) tashlanadi."""
++    rows = (
++        await db.execute(
++            select(Order, Client.full_name)
++            .join(Client, Client.id == Order.client_id)
++            .where(
++                Order.status == OrderStatus.PRODUCTION,
++                Order.is_deleted == False,  # noqa: E712
++                Order.id.in_(
++                    select(PartRoute.order_id).where(
++                        PartRoute.post_id == post_id,
++                        PartRoute.is_enabled == True,  # noqa: E712
++                        PartRoute.is_deleted == False,  # noqa: E712
++                        (PartRoute.machine_id == machine.id) | (PartRoute.machine_id.is_(None)),
++                    )
++                ),
++            )
++            .order_by(PRIORITY_RANK, Order.deadline.asc().nulls_last(), Order.id)
++        )
++    ).all()
++    ids = [o.id for o, _ in rows]
++    sanoq: dict[int, tuple[int, int]] = {}
++    if ids:
++        # ARRA da «bajarildi» = chek chiqarilgan YOKI skan qilingan nusxa (terminal kartasi bilan bir xil o'lchov)
++        sanoq = {
++            oid: (int(d or 0), int(t or 0))
++            for oid, d, t in (
++                await db.execute(
++                    select(
++                        PartInstance.order_id,
++                        func.count(
++                            func.distinct(
++                                case(
++                                    (
++                                        (PartInstance.label_printed_at.isnot(None)) | (Scan.id.isnot(None)),
++                                        PartInstance.id,
++                                    )
++                                )
++                            )
++                        ),
++                        func.count(func.distinct(PartInstance.id)),
++                    )
++                    .join(
++                        PartRoute,
++                        (PartRoute.part_id == PartInstance.part_id)
++                        & (PartRoute.post_id == post_id)
++                        & (PartRoute.is_enabled == True)  # noqa: E712
++                        & (PartRoute.is_deleted == False),  # noqa: E712
++                    )
++                    .outerjoin(
++                        Scan,
++                        (Scan.instance_id == PartInstance.id)
++                        & (Scan.post_id == post_id)
++                        & (Scan.is_cancelled == False)  # noqa: E712
++                        & (Scan.is_deleted == False),  # noqa: E712
++                    )
++                    .where(PartInstance.order_id.in_(ids), PartInstance.is_deleted == False)  # noqa: E712
++                    .group_by(PartInstance.order_id)
++                )
++            ).all()
++        }
++    out = []
++    for o, mijoz in rows:
++        d, t = sanoq.get(o.id, (0, 0))
++        if t > 0 and d >= t:
++            continue
++        out.append((o, mijoz, d, t))
++    return out
++
++
++@bridge_router.get("/kdt-ishlar", response_model=KdtIshlarRead, operation_id="bridge_kdt_ishlar")
++async def bridge_kdt_ishlar(db: SessionDep, authorization: str = Header(default="")) -> KdtIshlarRead:
++    """Ishlar navbati (plagin «Ishlar navbati» oynasi). Plagin arrachi kirganda va har 5 daqiqada so'raydi va
++    HAMMA fayllarni stanokka oldindan yuklab oladi — internet uzilsa ham ish davom etadi.
++
++    Kunlik reja MES da yo'q — «bugungi ishlar» = shu arraga tegishli hamma ochiq ish (navbat tartibida);
++    `bugun_muddat` — muddati bugun yoki o'tgan. Fayllar — MX Kroy paketidagi arra fayllari
++    (`OrderFile.kind=STANOK`, `meta.guruh=saw`, KDT o'qiydigan kengaytma)."""
++    _agent, machine, post = await _arra_machine(db, authorization)
++    bugun = datetime.now(TASHKENT_TZ).date()
++    navbat = await _navbat(db, machine, post.id)
++    fayllar: dict[int, list[OrderFile]] = {}
++    if navbat:
++        for f in (
++            await db.execute(
++                select(OrderFile)
++                .where(
++                    OrderFile.order_id.in_([o.id for o, *_ in navbat]),
++                    OrderFile.kind == FileKind.STANOK,
++                    OrderFile.is_deleted == False,  # noqa: E712
++                )
++                .order_by(OrderFile.id)
++            )
++        ).scalars():
++            if _kdt_fayli(f):
++                fayllar.setdefault(f.order_id, []).append(f)
++    ishlar = []
++    for i, (o, mijoz, d, t) in enumerate(navbat, start=1):
++        loyiha = o.project_name or ""
++        ishlar.append(
++            KdtNavbatIsh(
++                navbat=i,
++                order_id=o.id,
++                raqam=o.number,
++                loyiha=loyiha,
++                mijoz=mijoz,
++                prioritet=o.priority.value,
++                muddat=o.deadline,
++                bugun_muddat=o.deadline is not None and o.deadline <= bugun,
++                bajarildi=d,
++                jami=t,
++                fayllar=[
++                    KdtIshFayl(
++                        id=f.id,
++                        nom=f.filename,
++                        hajm=f.size,
++                        sha256=str((f.meta or {}).get("sha256") or ""),
++                        # «{loyiha} {material}.xml» — material fayl nomining qolgan qismi (`/kdt-parts` qoidasi)
++                        material=Path(f.filename).stem[len(loyiha) :].strip()
++                        if loyiha and Path(f.filename).stem.lower().startswith(loyiha.lower())
++                        else "",
++                    )
++                    for f in fayllar.get(o.id, [])
++                ],
++            )
++        )
++    return KdtIshlarRead(stanok=machine.name, bugun=bugun, ishlar=ishlar)
++
++
++@bridge_router.get("/kdt-ishlar/{order_id}/fayl/{file_id}", operation_id="bridge_kdt_ish_fayl")
++async def bridge_kdt_ish_fayl(
++    db: SessionDep, order_id: int, file_id: int, authorization: str = Header(default="")
++) -> FileResponse:
++    """KDT ish fayli. Faqat shu arraning navbatidagi buyurtmaniki (boshqa stanok/tugagan buyurtma — 404)."""
++    _agent, machine, post = await _arra_machine(db, authorization)
++    f = await db.get(OrderFile, file_id)
++    if f is None or f.is_deleted or f.order_id != order_id or f.kind != FileKind.STANOK or not _kdt_fayli(f):
++        raise HTTPException(status_code=404, detail="KDT fayli MES da yo'q.")
++    if order_id not in {o.id for o, *_ in await _navbat(db, machine, post.id)}:
++        raise HTTPException(status_code=404, detail="Bu buyurtma shu arraning navbatida emas.")
++    root = upload_root().resolve()
++    path = (root / f.path).resolve()
++    if not path.is_relative_to(root) or not path.is_file():
++        raise HTTPException(status_code=404, detail="Fayl serverda topilmadi.")
++    sha = str((f.meta or {}).get("sha256") or "")
++    return FileResponse(
++        path,
++        media_type="application/xml" if path.suffix.lower() == ".xml" else "application/octet-stream",
++        filename=f.filename,
++        headers={"ETag": f'"{sha}"'} if sha else None,
++    )
++
++
++# ───────────────────── MES cheklari oldindan (stanok MES siz ishlasa ham MES cheki chiqsin) ─────────────────────
++#: Bir so'rovda ko'pi bilan shuncha chek (bitta render ~10 ms). Plagin qolganini keyingi aylanishda oladi.
++OLDINDAN_CHEK_LIMIT = 300
++
++
++class OldindanChek(BaseModel):
++    qr: str
++    #: `render_label_png` — SANASIZ (`printed_at=None`), base64
++    png: str
++
++
++class OldindanSana(BaseModel):
++    """Sana chekda qayerga yoziladi (`labels.SANA_JOYI`): o'ng-yuqori langar, mm."""
++
++    x: float
++    y: float
++    mm: float
++
++
++class OldindanQoldiq(BaseModel):
++    """Omborga kutilayotgan MX bo'lagi — stanokdagi qoldiq chekining QR'i.
++
++    `qr` — ATX yorlig'i; bo'sh bo'lsa chekka `barkod` (MX shtrix-kodi) yoziladi.
++    """
++
++    barkod: str
++    qr: str = ""
++    uzunlik: float
++    eni: float
++    material: str = ""
++    loyiha: str = ""
++    list_no: int = 0
++    labellar: list[int] = Field(default_factory=list)
++
++
++class OldindanRead(BaseModel):
++    order_number: str
++    sana: OldindanSana
++    cheklar: list[OldindanChek]
++    #: omborga qoladigan qoldiqlar (egasi 2026-12-18) — list tugaganda plagin shu QR bilan «QOLDIQ» chekini chiqaradi
++    qoldiqlar: list[OldindanQoldiq] = Field(default_factory=list)
++
++
++@bridge_router.get("/kdt-cheklar-oldindan", response_model=OldindanRead, operation_id="bridge_kdt_cheklar_oldindan")
++async def bridge_kdt_cheklar_oldindan(
++    db: SessionDep, file: str, order: str | None = None, authorization: str = Header(default="")
++) -> OldindanRead:
++    """KDT ish faylining chek chiqmagan nusxalari uchun MES ning O'ZI chizgan cheklar (egasi, 2026-12-17:
++    «MES yoqilmasdan ishlansa ham stanokdan MES tizimimiz qabul qiladigan chek chiqishi kerak»).
++
++    Plagin MES ochiq paytda navbatdagi fayllar uchun oladi va saqlaydi. Keyin arrachi MES ga kirmasdan MES detalini
++    kessa — aynan shu chek chiqadi (QR — o'sha nusxa, kromka/eskiz/teshik — MES dagidek), sanani plagin kesilgan vaqt
++    bilan `sana` joyiga yozadi. Chek chiqqani (`label_printed_at`) bu yerda BELGILANMAYDI — u jurnal kelganda
++    (`service._belgila_bitta`, stanokdagi chek QR'i bo'yicha). Fayl/buyurtma tanlash — `kdt-parts` bilan bir xil.
++
++    `qoldiqlar` (egasi, 2026-12-18): shu buyurtmaning omborga kutilayotgan MX bo'laklari. List tugaganda plagin
++    «QOLDIQ» chekini shu QR (ATX yorlig'i, bo'lmasa MX shtrix-kodi) bilan chiqaradi va `qoldiq` yozuvini yuboradi
++    (`service._qoldiq`).
++    """
++    import base64
++
++    from starlette.concurrency import run_in_threadpool
++
++    from app.api.routes.bridge_agents import bridge_kdt_parts
++    from app.services.labels import SANA_JOYI, load_label_data, render_label_png
++
++    royxat = await bridge_kdt_parts(db, file=file, order=order, authorization=authorization)
++    qrlar = [n.qr_text for p in royxat.parts for n in p.instances if not n.printed][:OLDINDAN_CHEK_LIMIT]
++    idlar: dict[str, int] = {}
++    if qrlar:
++        for qr_text, inst_id in (
++            await db.execute(
++                select(PartInstance.qr_text, PartInstance.id).where(
++                    PartInstance.qr_text.in_(qrlar),
++                    PartInstance.is_deleted == False,  # noqa: E712
++                )
++            )
++        ).all():
++            idlar[qr_text] = inst_id
++    cheklar: list[OldindanChek] = []
++    for qr in qrlar:
++        inst_id = idlar.get(qr)
++        data = await load_label_data(db, inst_id) if inst_id is not None else None
++        if data is None:
++            continue
++        data.printed_at = None
++        png = await run_in_threadpool(render_label_png, data)  # CPU ish — event loop to'smasin
++        cheklar.append(OldindanChek(qr=qr, png=base64.b64encode(png).decode()))
++    qoldiqlar = [OldindanQoldiq(**q) for q in await s.oldindan_qoldiqlar(db, royxat.order_number)]
++    return OldindanRead(
++        order_number=royxat.order_number,
++        sana=OldindanSana(x=SANA_JOYI[0], y=SANA_JOYI[1], mm=SANA_JOYI[2]),
++        cheklar=cheklar,
++        qoldiqlar=qoldiqlar,
++    )
++
++
++# ───────────────────────── moliya: MES siz ish ─────────────────────────
++class MessizRead(BaseModel):
++    model_config = ConfigDict(from_attributes=True)
++
++    id: int
++    machine_id: int
++    stanok: str = ""
++    turi: str
++    employee_id: int | None
++    hodim: str | None = None
++    kun: date
++    dan: datetime
++    gacha: datetime
++    list_soni: int
++    detal_soni: int
++    m2: Decimal
++    mes_list_soni: int
++    mes_detal_soni: int
++    mes_m2: Decimal
++    fayllar: list[str]
++    summa: Decimal
++    stavkasiz: bool
++    tolangan: Decimal = Decimal(0)
++    qoldiq: Decimal = Decimal(0)
++    #: egasiz | ochiq | vedomostda | ushlandi | tolangan | kechirildi
++    holat: str = ""
++    kechirish_izoh: str | None = None
++
++
++async def _oqi(db: SessionDep, rows: list[MessizIsh]) -> list[MessizRead]:
++    ids = [q.id for q in rows]
++    toldi = await s.tolangan(db, ids)
++    holat = await s.holat_xulosa(db, ids)
++    stanok = {m.id: m.name for m in (await db.execute(select(Machine))).scalars()}
++    hodim = {
++        e.id: e.full_name
++        for e in (
++            await db.execute(select(Employee).where(Employee.id.in_({q.employee_id for q in rows if q.employee_id})))
++        ).scalars()
++    }
++    out = []
++    for q in rows:
++        t = toldi.get(q.id, Decimal(0))
++        out.append(
++            MessizRead.model_validate(q).model_copy(
++                update={
++                    "stanok": stanok.get(q.machine_id, ""),
++                    "hodim": hodim.get(q.employee_id or 0),
++                    "tolangan": t,
++                    "qoldiq": max(Decimal(0), q.summa - t),
++                    "holat": holat.get(q.id, ""),
++                }
++            )
++        )
++    return out
++
++
++@router.get("", response_model=list[MessizRead], operation_id="messiz_ishlar")
++async def messiz_ishlar(
++    db: SessionDep, _: KassaUser, dan: date | None = None, gacha: date | None = None, employee_id: int | None = None
++) -> list[MessizRead]:
++    """MES siz qilingan ish ro'yxati (kassa ham ko'radi — arrachi pulni kassaga to'lashi mumkin)."""
++    q = select(MessizIsh).where(MessizIsh.is_deleted == False)  # noqa: E712
++    if dan is not None:
++        q = q.where(MessizIsh.kun >= dan)
++    if gacha is not None:
++        q = q.where(MessizIsh.kun <= gacha)
++    if employee_id is not None:
++        q = q.where(MessizIsh.employee_id == employee_id)
++    rows = list((await db.execute(q.order_by(MessizIsh.kun.desc(), MessizIsh.id.desc()).limit(500))).scalars())
++    return await _oqi(db, rows)
++
++
++class MessizStavkaRead(BaseModel):
++    model_config = ConfigDict(from_attributes=True)
++
++    id: int
++    turi: str
++    birlik: str
++    narx: Decimal
++    amal_boshi: date
++    #: Bo'lsa — faqat shu arrachiga (chora / shtraf), aks holda hammaga
++    employee_id: int | None = None
++    hodim: str | None = None
++
++
++class MessizStavkaIn(BaseModel):
++    turi: Literal["kirmasdan", "begona"]
++    #: `mes_*` — MES siz kesilgan MES buyurtmasi detallari: stavka yo'q bo'lsa 0 (egasi: ushlanmaydi), narx faqat chora
++    birlik: Literal["m2", "detal", "list", "mes_m2", "mes_detal", "mes_list"]
++    narx: Annotated[Decimal, Field(ge=0, le=Decimal(10) ** 9)]
++    amal_boshi: date
++    #: Faqat shu arrachiga (qayta-qayta MES ga kirmay ishlaganga chora); bo'sh — hammaga
++    employee_id: int | None = None
++
++
++async def _stavka_oqi(db: SessionDep, rows: list[MessizStavka]) -> list[MessizStavkaRead]:
++    ids = {x.employee_id for x in rows if x.employee_id}
++    nom = (
++        {e.id: e.full_name for e in (await db.execute(select(Employee).where(Employee.id.in_(ids)))).scalars()}
++        if ids
++        else {}
++    )
++    return [MessizStavkaRead.model_validate(x).model_copy(update={"hodim": nom.get(x.employee_id or 0)}) for x in rows]
++
++
++@router.get("/stavkalar", response_model=list[MessizStavkaRead], operation_id="messiz_stavkalar")
++async def messiz_stavkalar(db: SessionDep, _: MoliyaUser) -> list[MessizStavkaRead]:
++    rows = (
++        await db.execute(
++            select(MessizStavka)
++            .where(MessizStavka.is_deleted == False)  # noqa: E712
++            .order_by(MessizStavka.turi, MessizStavka.birlik, MessizStavka.amal_boshi.desc())
++        )
++    ).scalars()
++    return await _stavka_oqi(db, list(rows))
++
++
++@router.post("/stavkalar", response_model=MessizStavkaRead, operation_id="messiz_stavka_qosh")
++async def messiz_stavka_qosh(
++    db: SessionDep, user: MoliyaUser, body: MessizStavkaIn, request: Request
++) -> MessizStavkaRead:
++    """Stavka shu sanadan (tarix). Birliklar: `m2`, `detal`, `list` — begona fayl ishi; `mes_m2`, `mes_detal`,
++    `mes_list` — MES siz kesilgan MES buyurtmasi (u MES da baribir «kesildi» bo'ladi, narxi alohida, 0 ham bo'ladi).
++    Hali qotmagan MES siz ishlar yangi stavka bilan qayta baholanadi."""
++    try:
++        x = await s.stavka_qosh(db, body.turi, body.birlik, body.narx, body.amal_boshi, user.id, body.employee_id)
++    except s.MessizXato as e:
++        await db.rollback()
++        raise HTTPException(status_code=422, detail=" · ".join(e.xatolar)) from e
++    log_action(
++        db,
++        module="messiz_ish",
++        action="stavka",
++        user_id=user.id,
++        message=f"{x.turi}/{x.birlik}: {x.narx} so'm, {x.amal_boshi} dan"
++        + (f" (hodim #{x.employee_id})" if x.employee_id else ""),
++        ip=client_ip(request),
++    )
++    await db.commit()
++    return (await _stavka_oqi(db, [x]))[0]
++
++
++class KechirishIn(BaseModel):
++    izoh: Annotated[str, Field(min_length=3, max_length=300)]
++
++
++async def _qator(db: SessionDep, messiz_id: int) -> MessizIsh:
++    q = await db.get(MessizIsh, messiz_id, with_for_update=True)
++    if q is None or q.is_deleted:
++        raise HTTPException(status_code=404, detail="MES siz ish topilmadi")
++    return q
++
++
++@router.post("/{messiz_id}/kechir", response_model=MessizRead, operation_id="messiz_kechir")
++async def messiz_kechir(
++    db: SessionDep, user: DirektorUser, messiz_id: int, body: KechirishIn, request: Request
++) -> MessizRead:
++    """Direktor kechiradi (izoh bilan) — ushlanmaydi. Tasdiqlangan vedomostga kirgani kechirilmaydi."""
++    q = await _qator(db, messiz_id)
++    holat = (await s.holat_xulosa(db, [q.id])).get(q.id)
++    if holat in ("ushlandi", "kechirildi"):
++        raise HTTPException(status_code=422, detail=f"Bu yozuv allaqachon {holat}")
++    if holat == "vedomostda":
++        raise HTTPException(status_code=422, detail="Yozuv qoralama vedomostda — avval vedomostni bekor qiling")
++    now = datetime.now(TASHKENT_TZ)
++    q.kechirildi_at, q.kechirgan_id, q.kechirish_izoh, q.qotirilgan_at = now, user.id, body.izoh.strip(), now
++    log_action(
++        db,
++        module="messiz_ish",
++        action="kechirildi",
++        user_id=user.id,
++        employee_id=q.employee_id,
++        entity_type="messiz_ish",
++        entity_id=q.id,
++        message=f"MES siz ish #{q.id} kechirildi ({q.summa} so'm): {body.izoh.strip()}",
++        ip=client_ip(request),
++    )
++    await db.commit()
++    return (await _oqi(db, [q]))[0]
++
++
++class EgasiIn(BaseModel):
++    employee_id: int
++
++
++@router.post("/{messiz_id}/egasi", response_model=MessizRead, operation_id="messiz_egasi")
++async def messiz_egasi(
++    db: SessionDep, user: DirektorUser, messiz_id: int, body: EgasiIn, request: Request
++) -> MessizRead:
++    """Egasiz MES siz ish (KDT kirilmasdan yopilgan, keyin hech kim kirmagan) — direktor egasini belgilaydi."""
++    q = await _qator(db, messiz_id)
++    if q.employee_id is not None:
++        raise HTTPException(status_code=422, detail="Bu yozuvning egasi bor")
++    e = await db.get(Employee, body.employee_id)
++    if e is None or e.is_deleted:
++        raise HTTPException(status_code=404, detail="Hodim topilmadi")
++    q.employee_id, q.yopilgan_at, q.kun = e.id, datetime.now(TASHKENT_TZ), datetime.now(TASHKENT_TZ).date()
++    await s.narxla(db, q)
++    log_action(
++        db,
++        module="messiz_ish",
++        action="egasi",
++        user_id=user.id,
++        employee_id=e.id,
++        entity_type="messiz_ish",
++        entity_id=q.id,
++        message=f"MES siz ish #{q.id} egasi: {e.full_name}",
++        ip=client_ip(request),
++    )
++    await db.commit()
++    return (await _oqi(db, [q]))[0]
++
++
++class MessizTolovIn(BaseModel):
++    hisob: Literal["naqd", "karta", "bank"]
++    summa: Annotated[Decimal, Field(gt=0, le=Decimal(10) ** 12)]
++    izoh: Annotated[str, Field(max_length=200)] = ""
++
++
++@router.post("/{messiz_id}/tolov", response_model=MessizRead, operation_id="messiz_tolov")
++async def messiz_tolov(
++    db: SessionDep, user: KassaUser, messiz_id: int, body: MessizTolovIn, request: Request
++) -> MessizRead:
++    """Arrachi MES siz ish uchun kassaga to'ladi — kirim orderi (`maqsad='messiz'`), shu summa ish haqidan
++    ushlanmaydi. Tasdiqlangan vedomostda ushlangan yoki kechirilgan ishga to'lov olinmaydi."""
++    if await s.schyot(db) is None:
++        raise HTTPException(
++            status_code=422,
++            detail="Buxgalter MES siz ish schyotini hali tasdiqlamagan (Buxgalteriya → Qoidalar → «messiz») — "
++            "shungacha summa hodim qarzi bo'lib turadi, to'lov olinmaydi.",
++        )
++    q = await _qator(db, messiz_id)
++    holat = (await s.holat_xulosa(db, [q.id])).get(q.id)
++    if holat in ("ushlandi", "kechirildi", "tolangan", "ushlanmaydi"):
++        raise HTTPException(status_code=422, detail=f"Bu yozuv {holat} — to'lov olinmaydi")
++    qoldiq = q.summa - (await s.tolangan(db, [q.id])).get(q.id, Decimal(0))
++    if body.summa > qoldiq + Decimal("0.5"):
++        raise HTTPException(status_code=422, detail=f"Qoldiq {qoldiq} so'm — undan ko'p olib bo'lmaydi")
++    hodim = await db.get(Employee, q.employee_id) if q.employee_id else None
++    try:
++        natija = await kassa.kirim(
++            db,
++            maqsad="messiz",
++            tolovlar=[kassa.Tolov(hisob_kod=body.hisob, summa=body.summa)],
++            user_id=user.id,
++            kontragent=hodim.full_name if hodim else "MES siz ish",
++            izoh=(f"MES siz ish #{q.id} ({q.kun})" + (f" · {body.izoh.strip()}" if body.izoh.strip() else ""))[:300],
++        )
++    except kassa.KassaXato as e:
++        await db.rollback()
++        raise HTTPException(status_code=422, detail=" · ".join(e.xatolar)) from e
++    for o in natija.orderlar:
++        db.add(MessizTolov(kassa_order_id=o.id, messiz_ish_id=q.id))
++    log_action(
++        db,
++        module="messiz_ish",
++        action="tolov",
++        user_id=user.id,
++        employee_id=q.employee_id,
++        entity_type="messiz_ish",
++        entity_id=q.id,
++        message=f"MES siz ish #{q.id}: {body.summa} so'm kassaga to'landi ({natija.orderlar[0].no})",
++        ip=client_ip(request),
++    )
++    await db.commit()
++    return (await _oqi(db, [q]))[0]
++
++
++class ZanjirRead(BaseModel):
++    machine_id: int
++    stanok: str
++    oxirgi_seq: int
++    uzilishlar: int
++    oxirgi_uzilish_at: datetime | None
++    oxirgi_uzilish: str | None
++    oxirgi_qabul_at: datetime | None
++    oxirgi_yozuv_at: datetime | None
++    #: Stanok jurnali 2 soatdan beri kelmayapti (arrachi kirmagan yoki internet yo'q)
++    jim: bool
++
++
++@router.get("/zanjir", response_model=list[ZanjirRead], operation_id="messiz_zanjir")
++async def messiz_zanjir(db: SessionDep, _: MoliyaUser) -> list[ZanjirRead]:
++    """KDT stanoklari jurnali: uzilishlar (stanokda jurnal o'chirilgan/tahrirlangan) va oxirgi qabul."""
++    nom = {m.id: m.name for m in (await db.execute(select(Machine))).scalars()}
++    now = datetime.now(TASHKENT_TZ)
++    out = []
++    for z in (await db.execute(select(KdtZanjir).order_by(KdtZanjir.machine_id))).scalars():
++        out.append(
++            ZanjirRead(
++                machine_id=z.machine_id,
++                stanok=nom.get(z.machine_id, ""),
++                oxirgi_seq=z.oxirgi_seq,
++                uzilishlar=z.uzilishlar,
++                oxirgi_uzilish_at=z.oxirgi_uzilish_at,
++                oxirgi_uzilish=z.oxirgi_uzilish,
++                oxirgi_qabul_at=z.oxirgi_qabul_at,
++                oxirgi_yozuv_at=await s.oxirgi_yozuv_vaqti(db, z.machine_id),
++                jim=z.oxirgi_qabul_at is None or now - z.oxirgi_qabul_at > timedelta(hours=2),
++            )
++        )
++    return out
++
++
++# ───────────────────────── moliya: hodim qarzi ─────────────────────────
++class HodimQarziRead(BaseModel):
++    employee_id: int
++    hodim: str
++    #: MES siz ish qatorlari / ulardan MES ga kirmay ishlagan davrlar (chora uchun) / begona fayl kunlari
++    ishlar: int
++    kirmasdan: int
++    begona: int
++    #: MES siz kesilgan MES buyurtmasi detallari (ushlanmaydi) va begona detallar
++    mes_detal: int
++    detal: int
++    oxirgi_kun: date | None
++    summa: Decimal
++    tolangan: Decimal
++    ushlangan: Decimal
++    kechirilgan: Decimal
++    #: Hali to'lanmagan va ushlanmagan — hodimning bo'ynida
++    qoldiq: Decimal
++
++
++class HodimlarRead(BaseModel):
++    #: Buxgalter tasdiqlagan schyot (`BuxQoida` «messiz»). `null` — hali tasdiqlanmagan: hech narsa ushlanmaydi va
++    #: kassaga olinmaydi, summa hodim qarzi bo'lib turadi (egasining qarori 2026-12-17)
++    schyot: str | None
++    hodimlar: list[HodimQarziRead]
++
++
++@router.get("/hodimlar", response_model=HodimlarRead, operation_id="messiz_hodimlar")
++async def messiz_hodimlar(db: SessionDep, _: KassaUser, employee_id: int | None = None) -> HodimlarRead:
++    """Hodim bo'yicha MES siz ish: kim, necha marta, qancha — «aynan qaysi hodim qilgan bo'lsa shuning jadvalida»."""
++    rows = await s.hodim_qarzlari(db, employee_id)
++    nom = (
++        {
++            e.id: e.full_name
++            for e in (
++                await db.execute(select(Employee).where(Employee.id.in_({r.employee_id for r in rows})))
++            ).scalars()
++        }
++        if rows
++        else {}
++    )
++    return HodimlarRead(
++        schyot=await s.schyot(db),
++        hodimlar=[
++            HodimQarziRead(
++                employee_id=r.employee_id,
++                hodim=nom.get(r.employee_id, ""),
++                ishlar=r.ishlar,
++                kirmasdan=r.kirmasdan,
++                begona=r.begona,
++                mes_detal=r.mes_detal,
++                detal=r.detal,
++                oxirgi_kun=r.oxirgi_kun,
++                summa=r.summa,
++                tolangan=r.tolangan,
++                ushlangan=r.ushlangan,
++                kechirilgan=r.kechirilgan,
++                qoldiq=r.qoldiq,
++            )
++            for r in rows
++        ],
++    )
++
++
++# ───────────────────────── cheklar: qidirish va qayta chiqarish ─────────────────────────
++chek_router = APIRouter(prefix="/kdt-cheklar", tags=["kdt-cheklar"])
++ChekUser = Annotated[
++    User,
++    Depends(require_roles(UserRole.ADMIN, UserRole.DIRECTOR, UserRole.MANAGER, UserRole.TEXNOLOG, UserRole.MOLIYACHI)),
++]
++
++
++class ChekRead(BaseModel):
++    id: int
++    machine_id: int
++    stanok: str
++    seq: int
++    vaqt: datetime
++    #: Chekdagi QR (MES nusxasi QR'i yoki `MXKDT:<id>`); `null` — eski yozuv, chek MES dan chizib chiqariladi
++    chek: str | None
++    #: `mes` — MES nusxasi QR'i bor; `kdt` — plagin o'z cheki; `yoq` — yozuvda chek yo'q
++    chek_turi: Literal["mes", "kdt", "yoq"]
++    mes: bool
++    arrachi_id: int | None
++    fayl: str
++    detal_id: str
++    uzunlik: float
++    eni: float
++    material: str
++    qalinlik: float
++    buyurtma: str
++    label: int
++    natija: str | None
++
++
++def _chek_read(y: Any, stanok: str) -> ChekRead:
++    m = y.malumot or {}
++    chek = y.chek
++    return ChekRead(
++        id=y.id,
++        machine_id=y.machine_id,
++        stanok=stanok,
++        seq=y.seq,
++        vaqt=y.vaqt,
++        chek=chek,
++        chek_turi="yoq" if not chek else "kdt" if chek.startswith(s.CHEK_PREFIKS) else "mes",
++        mes=y.mes,
++        arrachi_id=y.arrachi_id,
++        fayl=str(m.get("fayl") or "")[:200],
++        detal_id=str(m.get("detal_id") or "")[:50],
++        uzunlik=s._son(m.get("uzunlik")),
++        eni=s._son(m.get("eni")),
++        material=str(m.get("material") or "")[:100],
++        qalinlik=s._son(m.get("qalinlik")),
++        buyurtma=str(m.get("buyurtma") or "")[:50],
++        label=s._int(m.get("label")) or 0,
++        natija=y.natija,
++    )
++
++
++@chek_router.get("", response_model=list[ChekRead], operation_id="kdt_cheklar")
++async def kdt_cheklar(
++    db: SessionDep,
++    _: ChekUser,
++    q: str = "",
++    machine_id: int | None = None,
++    dan: date | None = None,
++    gacha: date | None = None,
++) -> list[ChekRead]:
++    """KDT da kesilgan detallar va ularning cheklari (MES siz va begona fayllar ham — egasining qarori 2026-12-17).
++
++    `q`: chekdagi QR (skaner bilan), `№` raqami (jurnal `seq`), buyurtma raqami yoki fayl nomining bir qismi."""
++    from app.modules.kdt_ish.models import KdtIshYozuv
++
++    so = select(KdtIshYozuv).where(KdtIshYozuv.tur == "detal", KdtIshYozuv.is_deleted == False)  # noqa: E712
++    if machine_id is not None:
++        so = so.where(KdtIshYozuv.machine_id == machine_id)
++    if dan is not None:
++        so = so.where(KdtIshYozuv.vaqt >= datetime.combine(dan, datetime.min.time(), TASHKENT_TZ))
++    if gacha is not None:
++        so = so.where(KdtIshYozuv.vaqt < datetime.combine(gacha + timedelta(days=1), datetime.min.time(), TASHKENT_TZ))
++    q = q.strip()
++    if q:
++        raqam = q.lstrip("№ ").strip()
++        shartlar = [
++            KdtIshYozuv.chek == q,
++            KdtIshYozuv.yozuv_id == q.removeprefix(s.CHEK_PREFIKS),
++            KdtIshYozuv.malumot["buyurtma"].astext == q,
++            KdtIshYozuv.malumot["fayl"].astext.ilike(f"%{q}%"),
++        ]
++        if raqam.isdigit():
++            shartlar.append(KdtIshYozuv.seq == int(raqam))
++        so = so.where(or_(*shartlar))
++    rows = list((await db.execute(so.order_by(KdtIshYozuv.vaqt.desc(), KdtIshYozuv.id.desc()).limit(200))).scalars())
++    nom = {m.id: m.name for m in (await db.execute(select(Machine))).scalars()}
++    return [_chek_read(y, nom.get(y.machine_id, "")) for y in rows]
++
++
++class ChekChiqarNatija(BaseModel):
++    chek: str
++    #: `mes` — MES cheki (nusxa yorlig'i) navbatga qo'yildi; `kdt` — KDT cheki chizildi va navbatga qo'yildi
++    turi: Literal["mes", "kdt"]
++    printer: str
++
++
++@chek_router.post("/{yozuv_id}/chiqar", response_model=ChekChiqarNatija, operation_id="kdt_chek_chiqar")
++async def kdt_chek_chiqar(db: SessionDep, user: ChekUser, yozuv_id: int, request: Request) -> ChekChiqarNatija:
++    """Chekni o'sha stanok printeriga qayta chiqaradi. MES nusxasi QR'i bo'lsa — rasmiy MES yorlig'i
++    (`print_label`), aks holda KDT cheki (`chek.render_chek_png`) shu yerda chiziladi."""
++    import base64
++
++    from app.core.utils import queue
++    from app.modules.kdt_ish.chek import ChekData, render_chek_png
++    from app.modules.kdt_ish.models import KdtIshYozuv
++    from app.tasks import NoPrinterBound, _print_job, print_queue_key, require_printer
++
++    y = await db.get(KdtIshYozuv, yozuv_id)
++    if y is None or y.is_deleted or y.tur != "detal":
++        raise HTTPException(status_code=404, detail="Bu detal yozuvi topilmadi")
++    machine = await db.get(Machine, y.machine_id)
++    try:
++        agent = await require_printer(db, y.machine_id)
++    except NoPrinterBound as e:
++        raise HTTPException(
++            status_code=422,
++            detail="Bu stanokka MES printer agenti biriktirilmagan — chekni stanokdagi plagindan "
++            "(«MebeliX» → «Cheklar») chiqaring.",
++        ) from e
++    if queue.pool is None:
++        raise HTTPException(status_code=503, detail="Chop etish navbati ishlamayapti — keyinroq urinib ko'ring.")
++    m = y.malumot or {}
++    chek = y.chek or ""
++    nusxa = None
++    if chek and not chek.startswith(s.CHEK_PREFIKS):
++        nusxa = await db.scalar(
++            select(PartInstance.id).where(PartInstance.qr_text == chek, PartInstance.is_deleted == False)  # noqa: E712
++        )
++    if nusxa is not None:
++        await queue.enqueue("print_label", nusxa, agent.id)
++        turi: Literal["mes", "kdt"] = "mes"
++    else:
++        qr = chek or f"{s.CHEK_PREFIKS}{y.yozuv_id}"
++        arrachi = await db.get(Employee, y.arrachi_id) if y.arrachi_id else None
++        # MES buyurtmasi detali bo'lsa — nom, loyiha, tekstura MES dan (chek MES chekiga yaqin chiqsin)
++        detal, loyiha = None, ""
++        buyurtma, label = str(m.get("buyurtma") or "").strip(), s._int(m.get("label")) or 0
++        if buyurtma and label:
++            buy = await db.scalar(select(Order).where(Order.number == buyurtma, Order.is_deleted == False))  # noqa: E712
++            if buy is not None:
++                loyiha = buy.project_name or ""
++                detal = await db.scalar(
++                    select(Part)
++                    .where(Part.order_id == buy.id, Part.label_num == label, Part.is_deleted == False)  # noqa: E712
++                    .limit(1)
++                )
++        png = render_chek_png(
++            ChekData(
++                qr=qr,
++                seq=y.seq,
++                vaqt=y.vaqt.astimezone(TASHKENT_TZ),
++                stanok=machine.name if machine else "",
++                uzunlik=s._son(m.get("uzunlik")),
++                eni=s._son(m.get("eni")),
++                material=str(m.get("material") or ""),
++                qalinlik=s._son(m.get("qalinlik")),
++                fayl=str(m.get("fayl") or ""),
++                buyurtma=str(m.get("buyurtma") or ""),
++                label=s._int(m.get("label")) or 0,
++                mesniki=s._mesniki(m),
++                mes_siz=not y.mes,
++                arrachi=arrachi.full_name if arrachi else "",
++                nom=detal.name if detal else "",
++                loyiha=loyiha,
++                soni=detal.count if detal else 0,
++                tekstura=bool(detal.txt) if detal else False,
++            )
++        )
++        redis: Any = queue.pool  # ArqRedis; `tasks._enqueue` bilan bir xil LPUSH (redis tiplari Awaitable|int)
++        await redis.lpush(print_queue_key(agent.id), _print_job(y.id, base64.b64encode(png).decode()))
++        chek, turi = qr, "kdt"
++    log_action(
++        db,
++        module="print",
++        action="kdt_chek_qayta",
++        user_id=user.id,
++        entity_type="kdt_ish_yozuv",
++        entity_id=y.id,
++        message=f"KDT cheki qayta chiqarildi: № {y.seq} ({chek})",
++        ip=client_ip(request),
++    )
++    await db.commit()
++    nomi = await db.scalar(select(BridgeAgent.name).where(BridgeAgent.id == agent.id))
++    return ChekChiqarNatija(chek=chek, turi=turi, printer=nomi or f"agent #{agent.id}")
+diff --git a/backend/app/modules/kdt_ish/service.py b/backend/app/modules/kdt_ish/service.py
+new file mode 100644
+index 00000000..728e6eeb
+--- /dev/null
++++ b/backend/app/modules/kdt_ish/service.py
+@@ -0,0 +1,1165 @@
++"""KDT pilniy sentr plagini jurnalini qabul qilish va MES siz ish hisobi (egasining qarori 2026-12-17).
++
++Oqim (`POST /bridge-agents/kdt-ish`, `routes.py`):
++1. `qabul_qil` — zanjir tekshiruvi, yozuvlarni saqlash va turiga qarab tarqatish:
++   `stat` -> `arra_tig.kdt_stat` (tig' hisobi, `/kdt-stats` bilan bir xil), `holat` -> `andon_event` (OYY),
++   `list`/`detal`/`mes_kirish` -> MES siz ish (`MessizIsh`). Bitta yozuvning xatosi butun partiyani
++   yiqitmaydi (savepoint): plagin 200 olmaguncha navbatini qayta yuboradi — «zaharli» yozuv uni abadiy to'sardi.
++2. `belgila` — MES siz kesilgan MES buyurtmasi detallarini «kesildi» qiladi (haqsiz skan). Faqat arrachining
++   aktiv smenasi bo'lsa; har skan alohida commit (`finalize_scan` o'zi commit qiladi).
++Hisob-kitob (`ushlanmaga`, `tolangan`) — tannarx vedomosti va kassa uchun.
++"""
++
++import hashlib
++import json
++import logging
++import re
++from collections import defaultdict
++from collections.abc import Awaitable, Callable
++from dataclasses import dataclass, field
++from datetime import UTC, date, datetime, timedelta
++from decimal import ROUND_HALF_UP, Decimal
++from typing import Any
++
++from pydantic import ValidationError
++from sqlalchemy import and_, exists, func, or_, select, update
++from sqlalchemy.dialects.postgresql import insert as pg_insert
++from sqlalchemy.ext.asyncio import AsyncSession
++
++from app.core.config import TASHKENT_TZ
++from app.core.utils.rate_limit import rate_limiter
++from app.core.ws import ws_manager
++from app.models import AndonEvent, Employee, Machine, Order, Part, PartInstance, Post, Scan, WasteItem
++from app.models.enums import OrderStatus
++from app.modules.integratsiya.models import KroyLoyiha
++from app.modules.kassa.models import KassaOrder
++from app.modules.kdt_ish.models import (
++    CHEK_PREFIKS,
++    MESSIZ_BIRLIKLAR,
++    MESSIZ_NOL_BIRLIKLAR,
++    KdtHaqsizSkan,
++    KdtIshYozuv,
++    KdtZanjir,
++    MessizIsh,
++    MessizStavka,
++    MessizTolov,
++)
++from app.modules.ombor.models.bolak import KUTISH, OMBOR, OmborBolak, OmborBolakYorliq
++from app.modules.tannarx.models import IshHaqiUshlanma, IshHaqiVedomost
++from app.schemas.bridge_agents import AndonEventIn
++from app.services import arra_tig
++from app.services.activity import touch_activity
++from app.services.andon import save_live
++from app.services.scanning import (
++    ScanRejected,
++    active_session,
++    crew_sessions,
++    finalize_scan,
++    log_rejected_scan,
++    record_scan_at,
++)
++
++log = logging.getLogger(__name__)
++
++_0 = Decimal(0)
++_Q = Decimal("0.01")
++_XESH_RE = re.compile(r"^[0-9a-f]{32}$")
++_ID_RE = re.compile(r"^[0-9A-Za-z_-]{1,32}$")
++#: Plagin soati noto'g'ri bo'lsa kelajak vaqti yozilmasin (`/andon`, `/kdt-stats` bilan bir xil)
++_SOAT_FARQI = timedelta(minutes=5)
++#: Shundan yangi yozuv kelsa — arrachi stanok yonida ishlayapti (harakatsizlik avto-yopishiga qarshi)
++_FAOL_OYNA = timedelta(minutes=10)
++#: Andon jonli holati yangilanadigan oyna (TTL 90 s, plagin statistikasi har 60 s)
++_JONLI_OYNA = timedelta(minutes=3)
++_FAYL_MAX = 50
++_BELGILASH_MAX = 50
++#: KDT plagini `holat` maydoni -> andon holati
++_STAT_HOLAT = {"processing": "PROCESSING", "alarm": "FAULT", "ready": "IDLE"}
++
++
++def xesh(oldingi: str, m: str) -> str:
++    """Plagin `Hisob.cs` dagi bilan AYNAN bir xil: sha256(oldingi + "|" + m), hex, birinchi 32 belgi."""
++    return hashlib.sha256(f"{oldingi}|{m}".encode()).hexdigest()[:32]
++
++
++def kun_of(t: datetime) -> date:
++    return t.astimezone(TASHKENT_TZ).date()
++
++
++def _vaqt(qiymat: Any, now: datetime) -> datetime:
++    try:
++        t = datetime.fromisoformat(str(qiymat))
++    except ValueError:
++        return now
++    if t.tzinfo is None:
++        t = t.replace(tzinfo=TASHKENT_TZ)
++    return now if t > now + _SOAT_FARQI else t
++
++
++def _int(x: Any) -> int | None:
++    try:
++        return int(x) if x is not None and not isinstance(x, bool) else None
++    except (TypeError, ValueError):
++        return None
++
++
++def _son(x: Any) -> float:
++    try:
++        v = float(x)
++    except (TypeError, ValueError):
++        return 0.0
++    return v if v == v and abs(v) < 1e9 else 0.0  # NaN/cheksiz -> 0
++
++
++def _dec(x: float, q: str = "0.001") -> Decimal:
++    return Decimal(str(x)).quantize(Decimal(q), ROUND_HALF_UP)
++
++
++@dataclass
++class QabulNatija:
++    qabul: int = 0
++    takror: int = 0
++    buzuq: int = 0
++    uzilishlar: int = 0
++    oxirgi_seq: int = 0
++    #: `kdt_stat` tig'ni yopdi — WS xabari commit'dan keyin
++    bloklandi: bool = False
++    #: Shu partiyada arrachi kirdi (MES siz davr yopildi)
++    kirish: bool = False
++    #: Arrachi stanok yonida (yangi ish yozuvi) — faollik yangilansin
++    faol: bool = False
++    jonli: bool = False
++    xatolar: list[str] = field(default_factory=list)
++
++
++# ───────────────────────── qabul ─────────────────────────
++async def zanjir(db: AsyncSession, machine_id: int) -> KdtZanjir:
++    """Stanok zanjiri — qator QULFI bilan: bitta stanokdan parallel kelgan partiyalar navbat bilan o'tadi."""
++    await db.execute(
++        pg_insert(KdtZanjir)
++        .values(machine_id=machine_id, oxirgi_seq=0, oxirgi_xesh="", uzilishlar=0, is_deleted=False)
++        .on_conflict_do_nothing(index_elements=["machine_id"])
++    )
++    return (
++        await db.execute(select(KdtZanjir).where(KdtZanjir.machine_id == machine_id).with_for_update())
++    ).scalar_one()
++
++
++def _tahlil(raw: Any) -> tuple[int, str, str, dict[str, Any], str, str]:
++    if not isinstance(raw, dict):
++        raise ValueError
++    m, h = raw.get("m"), raw.get("h")
++    if not isinstance(m, str) or not isinstance(h, str) or not _XESH_RE.match(h):
++        raise ValueError
++    # NUL belgini Postgres na matnda, na JSONB da qabul qiladi (`/andon` dagi sabab)
++    if "\x00" in m or "\\u0000" in m:
++        raise ValueError
++    y = json.loads(m)
++    if not isinstance(y, dict):
++        raise ValueError
++    yid, seq, tur = str(y.get("id") or ""), _int(y.get("seq")), str(y.get("tur") or "")
++    if not _ID_RE.match(yid) or seq is None or seq < 0 or not 0 < len(tur) <= 20:
++        raise ValueError
++    return seq, yid, tur, y, m, h
++
++
++async def qabul_qil(
++    db: AsyncSession, machine: Machine, agent_id: int | None, qatorlar: list[Any]
++) -> tuple[QabulNatija, KdtZanjir]:
++    """Jurnal partiyasini saqlaydi va tarqatadi. Commit — chaqiruvchida."""
++    now = datetime.now(UTC)
++    n = QabulNatija()
++    z = await zanjir(db, machine.id)
++    tahlil = []
++    for raw in qatorlar:
++        try:
++            tahlil.append(_tahlil(raw))
++        except (ValueError, TypeError):
++            n.buzuq += 1
++    tahlil.sort(key=lambda t: t[0])
++    bor = set(
++        (
++            await db.execute(
++                select(KdtIshYozuv.yozuv_id).where(
++                    KdtIshYozuv.machine_id == machine.id, KdtIshYozuv.yozuv_id.in_([t[1] for t in tahlil])
++                )
++            )
++        ).scalars()
++    )
++    yangi: list[KdtIshYozuv] = []
++    for seq, yid, tur, y, m, h in tahlil:
++        if yid in bor:
++            n.takror += 1
++            continue
++        bor.add(yid)
++        oldingi = str(y.get("oldingi") or "")
++        sabab = None
++        if xesh(oldingi, m) != h:
++            sabab = f"[{seq}] xesh mos emas — yozuv stanokda tahrirlangan"
++        elif z.oxirgi_seq == 0 and not z.oxirgi_xesh:
++            pass  # shu stanokdan birinchi qabul — zanjir shu yerdan boshlanadi
++        elif oldingi != z.oxirgi_xesh or seq != z.oxirgi_seq + 1:
++            sabab = f"zanjir uzildi: kutilgan [{z.oxirgi_seq + 1}], kelgan [{seq}]" + (
++                " — stanokdagi jurnal yangidan boshlangan (o'chirilgan?)"
++                if seq <= z.oxirgi_seq
++                else f" — {seq - z.oxirgi_seq - 1} yozuv yo'q (o'chirilgan?)"
++                if seq > z.oxirgi_seq + 1
++                else " — oldingi xesh mos emas"
++            )
++        if sabab is not None:
++            z.uzilishlar += 1
++            z.oxirgi_uzilish_at, z.oxirgi_uzilish = now, sabab[:300]
++            n.uzilishlar += 1
++        z.oxirgi_seq, z.oxirgi_xesh = seq, h
++        yoz = KdtIshYozuv(
++            machine_id=machine.id,
++            agent_id=agent_id,
++            yozuv_id=yid,
++            seq=seq,
++            vaqt=_vaqt(y.get("vaqt"), now),
++            tur=tur,
++            mes=y.get("mes") is True,
++            arrachi_id=_int(y.get("arrachi_id")),
++            xesh=h,
++            oldingi=oldingi[:32],
++            zanjir_ok=sabab is None,
++            malumot=y,
++            chek=(str(y.get("chek") or "").strip()[:120] or None) if tur in ("detal", "qoldiq") else None,
++        )
++        db.add(yoz)
++        yangi.append(yoz)
++    z.oxirgi_qabul_at = now
++    n.qabul, n.oxirgi_seq = len(yangi), z.oxirgi_seq
++    await db.flush()
++
++    tegilgan: set[int] = set()
++    machine_id = machine.id
++    for yoz in yangi:
++        pk, tur, seq = yoz.id, yoz.tur, yoz.seq
++        stanok = await db.get(Machine, machine_id)  # savepoint rollback'idan keyin ham yuklangan bo'lsin
++        assert stanok is not None
++        try:
++            async with db.begin_nested():
++                await _tarqat(db, stanok, agent_id, yoz, n, tegilgan, now)
++        except Exception as e:  # noqa: BLE001 — bitta yozuv butun partiyani (va plagin navbatini) to'smasin
++            log.exception("kdt-ish: %s [%s] tarqatilmadi", tur, seq)
++            await db.execute(update(KdtIshYozuv).where(KdtIshYozuv.id == pk).values(natija=f"xato: {e}"[:300]))
++            n.xatolar.append(f"[{seq}] {tur}: {e}"[:200])
++    for q in (await db.execute(select(MessizIsh).where(MessizIsh.id.in_(tegilgan)))).scalars():
++        await narxla(db, q)
++    await db.flush()
++    return n, z
++
++
++async def _tarqat(
++    db: AsyncSession,
++    machine: Machine,
++    agent_id: int | None,
++    yoz: KdtIshYozuv,
++    n: QabulNatija,
++    tegilgan: set[int],
++    now: datetime,
++) -> None:
++    y = yoz.malumot
++    yangi = yoz.vaqt >= now - _FAOL_OYNA
++    if yoz.tur == "stat":
++        asosiy, podrezka, ish = _son(y.get("asosiy_m")), _son(y.get("podrezka_m")), int(_son(y.get("ish_soniya")))
++        if min(asosiy, podrezka, ish) < 0 or max(asosiy, podrezka) > 100_000 or ish > 86_400:
++            yoz.natija = "stat: qiymat chegaradan tashqari — hisobga olinmadi"
++            return
++        holat = str(y.get("holat") or "")
++        _qabul, blok = await arra_tig.kdt_stat(
++            db,
++            machine,
++            agent_id=agent_id,
++            client_event_id=yoz.yozuv_id,
++            happened_at=yoz.vaqt,
++            asosiy_m=_dec(asosiy, "0.01"),
++            podrezka_m=_dec(podrezka, "0.01"),
++            ish_soniya=ish,
++            kesish_soniya=None,
++            holat=holat if holat in _STAT_HOLAT else None,
++        )
++        n.bloklandi |= blok
++        n.faol |= yoz.mes and yangi and ish > 0
++        n.jonli |= yoz.mes and yoz.vaqt >= now - _JONLI_OYNA
++    elif yoz.tur == "holat":
++        try:
++            ev = AndonEventIn.model_validate(y.get("andon"))
++        except ValidationError:
++            yoz.natija = "holat: andon hodisasi buzuq"
++            return
++        if ev.type != "state":
++            yoz.natija = "holat: faqat state hodisasi qabul qilinadi"
++            return
++        at = (
++            datetime.fromtimestamp(ev.ts, UTC)
++            if 0 < ev.ts and datetime.fromtimestamp(ev.ts, UTC) <= now + _SOAT_FARQI
++            else yoz.vaqt
++        )
++        await db.execute(
++            pg_insert(AndonEvent)
++            .values(
++                machine_id=machine.id,
++                agent_id=agent_id,
++                session=ev.session,
++                seq=ev.seq,
++                kind=ev.type,
++                state=ev.state,
++                prev_state=ev.prev_state,
++                prev_duration_s=ev.prev_duration_s,
++                happened_at=at,
++                payload={**ev.model_dump(), "manba": "kdt_plagin", "mes": yoz.mes},
++                is_deleted=False,
++            )
++            .on_conflict_do_nothing(index_elements=["machine_id", "session", "seq"])
++        )
++        n.jonli |= yoz.mes and yoz.vaqt >= now - _JONLI_OYNA
++    elif yoz.tur in ("list", "detal", "mes_kirish"):
++        await _messiz(db, machine, yoz, n, tegilgan)
++        n.faol |= yoz.mes and yangi and yoz.tur != "mes_kirish"
++    elif yoz.tur == "qoldiq":
++        await _qoldiq(db, yoz)
++    # list_tugadi, mes_chiqish, plaginsiz_kesim — faqat saqlanadi (hisobot va tekshiruv uchun)
++
++
++# ───────────────────────── omborga qoldiq (egasi 2026-12-18) ─────────────────────────
++#: Stanokdagi (KDT) va MX bo'lagi o'lchami farqi chegarasi, mm
++_QOLDIQ_MM = 2.0
++
++
++async def _buyurtma_loyihasi(db: AsyncSession, raqam: str) -> tuple[Order | None, KroyLoyiha | None]:
++    if not raqam:
++        return None, None
++    order = (
++        await db.execute(select(Order).where(Order.number == raqam, Order.is_deleted == False))  # noqa: E712
++    ).scalar_one_or_none()
++    if order is None:
++        return None, None
++    link = (await db.execute(select(KroyLoyiha).where(KroyLoyiha.order_id == order.id))).scalar_one_or_none()
++    return order, link
++
++
++def _kartalar(order: Order) -> dict[tuple[str, int], list[int]]:
++    """MX kartasi (`mx_op`, `mx_index`) → `order.cutmap` dagi list andozalari (`no`)."""
++    out: dict[tuple[str, int], list[int]] = defaultdict(list)
++    for mat in (order.cutmap or {}).get("materials", []):
++        for sh in mat.get("sheets", []):
++            no, op, idx = _int(sh.get("no")), sh.get("mx_op"), _int(sh.get("mx_index"))
++            if no is not None and op and idx is not None:
++                out[(str(op), idx)].append(no)
++    return out
++
++
++async def _andoza_labellari(db: AsyncSession, order_id: int, andozalar: list[int]) -> dict[int, set[int]]:
++    """List andozasi (`pattern_no`) → undagi detallar `Part.label_num` (plagin listni shu bilan taniydi)."""
++    out: dict[int, set[int]] = defaultdict(set)
++    if not andozalar:
++        return out
++    for pat, label in (
++        await db.execute(
++            select(PartInstance.pattern_no, Part.label_num)
++            .join(Part, Part.id == PartInstance.part_id)
++            .where(
++                PartInstance.order_id == order_id,
++                PartInstance.pattern_no.in_(andozalar),
++                PartInstance.is_deleted == False,  # noqa: E712
++                Part.label_num.is_not(None),
++            )
++            .distinct()
++        )
++    ).tuples():
++        if pat is not None and label is not None:
++            out[pat].add(label)
++    return out
++
++
++async def oldindan_qoldiqlar(db: AsyncSession, raqam: str) -> list[dict[str, Any]]:
++    """KDT plaginiga (`kdt-cheklar-oldindan`): shu buyurtmaning omborga kutilayotgan MX bo'laklari.
++
++    List tugaganda stanokda chiqadigan qoldiq chekining QR'i uchun:
++    - har chek chiqmagan ATX yorlig'i (`OmborBolakYorliq`) — alohida qator (bitta jismoniy bo'lak);
++    - yorlig'i yetmagan dona — MX shtrix-kodi bilan bitta qator.
++    `labellar` — shu bo'lak kartasidagi detallar `label_num` i (plagin listni shu bilan taniydi).
++    """
++    order, link = await _buyurtma_loyihasi(db, raqam)
++    if order is None or link is None:
++        return []
++    bolaklar = list(
++        (
++            await db.execute(
++                select(OmborBolak)
++                .where(
++                    OmborBolak.mx_loyiha == link.project_id,
++                    OmborBolak.manba == "mx",
++                    OmborBolak.joy.in_((KUTISH, OMBOR)),
++                    OmborBolak.qty_pending > 0,
++                    OmborBolak.is_deleted == False,  # noqa: E712
++                )
++                .order_by(OmborBolak.id)
++            )
++        ).scalars()
++    )
++    if not bolaklar:
++        return []
++    yorliqlar: dict[int, list[tuple[str, int]]] = defaultdict(list)
++    for bid, qr, sheet_no in (
++        await db.execute(
++            select(OmborBolakYorliq.bolak_id, OmborBolakYorliq.qr, WasteItem.sheet_no)
++            .join(WasteItem, WasteItem.id == OmborBolakYorliq.waste_id)
++            .where(
++                OmborBolakYorliq.bolak_id.in_([b.id for b in bolaklar]),
++                WasteItem.is_deleted == False,  # noqa: E712
++                WasteItem.label_printed_at.is_(None),
++            )
++            .order_by(OmborBolakYorliq.id)
++        )
++    ).tuples():
++        yorliqlar[bid].append((qr, sheet_no))
++    kartalar = _kartalar(order)
++    lab = await _andoza_labellari(db, order.id, sorted({no for nos in kartalar.values() for no in nos}))
++    out: list[dict[str, Any]] = []
++    for b in bolaklar:
++        nos = kartalar.get((b.mx_op or "", b.karta), []) if b.karta is not None else []
++        labellar = sorted({x for no in nos for x in lab.get(no, set())})[:60]
++        asos = {
++            "barkod": b.barkod,
++            "uzunlik": float(b.uzunlik),
++            "eni": float(b.eni),
++            "material": b.material_nom,
++            "loyiha": order.project_name or "",
++            "labellar": labellar,
++        }
++        ys = yorliqlar.get(b.id, [])[: b.qty_pending]
++        out += [{**asos, "qr": qr, "list_no": sheet_no} for qr, sheet_no in ys]
++        if len(ys) < b.qty_pending:
++            out.append({**asos, "qr": "", "list_no": min(nos) if nos else 0})
++    return out
++
++
++async def _qoldiq(db: AsyncSession, yoz: KdtIshYozuv) -> None:
++    """Stanokda omborga qoladigan qoldiq kesildi: MES dagi MX bo'lagining bitta donasi `kutish` → `ombor`.
++
++    Plagin `qoldiq` yozuvi list tugaganda keladi, chek stanokda chiqqan (egasi: chek chiqishi bilan avtomatik omborda).
++    Bo'lak: chekdagi QR (ATX yorlig'i yoki MX shtrix-kodi), bo'lmasa buyurtma + shu listdagi detallar kartasi + o'lcham
++    (±2 mm). ARRA skanlaridan `map.done` allaqachon o'tkazgan bo'lsa — qayta o'tkazilmaydi; boshqa kartadagi xuddi shu
++    o'lchamli bo'lakka tegilmaydi.
++    """
++    y = yoz.malumot
++    raqam = str(y.get("buyurtma") or "").strip()
++    a, b = _son(y.get("uzunlik")), _son(y.get("eni"))
++    dl, dw = max(a, b), min(a, b)
++    qr = str(y.get("chek") or "").strip()
++    order, link = await _buyurtma_loyihasi(db, raqam)
++    if order is None:
++        yoz.natija = "qoldiq: buyurtma topilmadi" + (f" ({raqam})" if raqam else " (fayl MES buyurtmasi emas)")
++        return
++    if link is None:
++        yoz.natija = f"qoldiq: {raqam} MX Kroy loyihasiga bog'lanmagan — ombor kirimi yo'q"
++        return
++    bolaklar = list(
++        (
++            await db.execute(
++                select(OmborBolak)
++                .where(
++                    OmborBolak.mx_loyiha == link.project_id,
++                    OmborBolak.manba == "mx",
++                    OmborBolak.joy.in_((KUTISH, OMBOR)),
++                    OmborBolak.is_deleted == False,  # noqa: E712
++                )
++                .order_by(OmborBolak.id)
++                .with_for_update()
++            )
++        ).scalars()
++    )
++    tanlov: OmborBolak | None = None
++    if qr:
++        bid = (
++            await db.execute(select(OmborBolakYorliq.bolak_id).where(OmborBolakYorliq.qr == qr))
++        ).scalar_one_or_none()
++        tanlov = next((x for x in bolaklar if x.id == bid or x.barkod == qr), None)
++    if tanlov is None:
++        mos = [x for x in bolaklar if abs(float(x.uzunlik) - dl) <= _QOLDIQ_MM and abs(float(x.eni) - dw) <= _QOLDIQ_MM]
++        labellar = {v for v in (_int(x) for x in (y.get("labellar") or [])) if v}
++        if labellar:
++            kartalar = _kartalar(order)
++            lab = await _andoza_labellari(db, order.id, sorted({no for nos in kartalar.values() for no in nos}))
++            bu = {k for k, nos in kartalar.items() if any(labellar & lab.get(no, set()) for no in nos)}
++            if bu:
++                mos = [x for x in mos if x.karta is not None and (x.mx_op or "", x.karta) in bu]
++        tanlov = next((x for x in mos if x.qty_pending > 0), mos[0] if mos else None)
++    if tanlov is None:
++        yoz.natija = f"qoldiq: {raqam} da {dl:g}x{dw:g} kutilayotgan MX bo'lagi topilmadi"
++        return
++    if tanlov.qty_pending <= 0:
++        yoz.natija = f"qoldiq: {tanlov.barkod} allaqachon omborda"
++        return
++    tanlov.qty_pending -= 1
++    tanlov.qty += 1
++    tanlov.joy = OMBOR
++    yoz.natija = f"qoldiq: {tanlov.barkod} omborga (kutishda {tanlov.qty_pending})"
++
++
++# ───────────────────────── MES siz ish ─────────────────────────
++async def _hodim(db: AsyncSession, employee_id: int | None) -> Employee | None:
++    if employee_id is None:
++        return None
++    e = await db.get(Employee, employee_id)
++    return e if e is not None and not e.is_deleted else None
++
++
++async def _ochiq_kirmasdan(db: AsyncSession, machine_id: int, vaqt: datetime, yarat: bool) -> MessizIsh | None:
++    q = (
++        await db.execute(
++            select(MessizIsh)
++            .where(
++                MessizIsh.machine_id == machine_id,
++                MessizIsh.turi == "kirmasdan",
++                MessizIsh.yopilgan_at.is_(None),
++                MessizIsh.qotirilgan_at.is_(None),
++                MessizIsh.is_deleted == False,  # noqa: E712
++            )
++            .order_by(MessizIsh.id)
++            .limit(1)
++            .with_for_update()
++        )
++    ).scalar_one_or_none()
++    if q is None and yarat:
++        q = MessizIsh(machine_id=machine_id, turi="kirmasdan", kun=kun_of(vaqt), dan=vaqt, gacha=vaqt)
++        db.add(q)
++        await db.flush()
++    return q
++
++
++async def _begona(db: AsyncSession, machine_id: int, employee_id: int, vaqt: datetime) -> MessizIsh:
++    kun = kun_of(vaqt)
++    q = (
++        await db.execute(
++            select(MessizIsh)
++            .where(
++                MessizIsh.machine_id == machine_id,
++                MessizIsh.turi == "begona",
++                MessizIsh.employee_id == employee_id,
++                MessizIsh.kun == kun,
++                MessizIsh.qotirilgan_at.is_(None),
++                MessizIsh.is_deleted == False,  # noqa: E712
++            )
++            .order_by(MessizIsh.id)
++            .limit(1)
++            .with_for_update()
++        )
++    ).scalar_one_or_none()
++    if q is None:
++        q = MessizIsh(machine_id=machine_id, turi="begona", employee_id=employee_id, kun=kun, dan=vaqt, gacha=vaqt)
++        db.add(q)
++        await db.flush()
++    return q
++
++
++def _mesniki(y: dict[str, Any]) -> bool:
++    """Detal MES buyurtmasidanmi: plagin XML dagi `mebelix_label` / `mebelix_order` dan aniqlaydi."""
++    return (_int(y.get("label")) or 0) > 0 or bool(str(y.get("buyurtma") or "").strip())
++
++
++async def _messiz(db: AsyncSession, machine: Machine, yoz: KdtIshYozuv, n: QabulNatija, tegilgan: set[int]) -> None:
++    y = yoz.malumot
++    if yoz.tur == "mes_kirish":
++        davr = await _ochiq_kirmasdan(db, machine.id, yoz.vaqt, yarat=False)
++        n.kirish = True
++        if davr is None:
++            return
++        emp = await _hodim(db, yoz.arrachi_id)
++        if emp is None:
++            yoz.natija = f"mes_kirish: arrachi {yoz.arrachi_id} topilmadi — MES siz ish egasiz qoldi"
++            return
++        davr.employee_id, davr.yopilgan_at, davr.kun = emp.id, yoz.vaqt, kun_of(yoz.vaqt)
++        davr.kirish_yozuv_id = yoz.yozuv_id
++        yoz.natija = f"MES siz ish #{davr.id} shu arrachiga yozildi"
++        tegilgan.add(davr.id)
++        return
++
++    mesniki = _mesniki(y) if yoz.tur == "detal" else y.get("mes_fayl") is True
++    q: MessizIsh | None
++    if not yoz.mes:
++        q = await _ochiq_kirmasdan(db, machine.id, yoz.vaqt, yarat=True)
++    elif not mesniki:
++        emp = await _hodim(db, yoz.arrachi_id)
++        if emp is None:
++            yoz.natija = f"begona fayl: arrachi {yoz.arrachi_id} topilmadi"
++            return
++        q = await _begona(db, machine.id, emp.id, yoz.vaqt)
++    else:
++        return  # MES ga kirib, MES fayli — oddiy ish (skan plagindan)
++    assert q is not None
++    if yoz.tur == "detal":
++        m2 = _dec(_son(y.get("uzunlik")) * _son(y.get("eni")) / 1e6)
++        if mesniki:
++            q.mes_detal_soni += 1
++            q.mes_m2 += m2
++        else:
++            q.detal_soni += 1
++            q.m2 += m2
++    elif mesniki:
++        q.mes_list_soni += 1
++    else:
++        q.list_soni += 1
++    q.dan, q.gacha = min(q.dan, yoz.vaqt), max(q.gacha, yoz.vaqt)
++    if q.turi == "kirmasdan":
++        q.kun = kun_of(q.gacha)
++    fayl = str(y.get("fayl") or "")[:120]
++    if fayl and fayl not in q.fayllar and len(q.fayllar) < _FAYL_MAX:
++        q.fayllar = [*q.fayllar, fayl]
++    tegilgan.add(q.id)
++
++
++def hajmlar(q: MessizIsh) -> dict[str, Decimal]:
++    return {
++        "m2": q.m2,
++        "detal": Decimal(q.detal_soni),
++        "list": Decimal(q.list_soni),
++        "mes_m2": q.mes_m2,
++        "mes_detal": Decimal(q.mes_detal_soni),
++        "mes_list": Decimal(q.mes_list_soni),
++    }
++
++
++#: (turi, birlik, employee_id | None) -> [(amal_boshi, narx), ...] sana tartibida
++Jadval = dict[tuple[str, str, int | None], list[tuple[date, Decimal]]]
++
++
++async def stavkalar(db: AsyncSession) -> Jadval:
++    out: Jadval = defaultdict(list)
++    for s in (
++        await db.execute(
++            select(MessizStavka).where(MessizStavka.is_deleted == False).order_by(MessizStavka.amal_boshi)  # noqa: E712
++        )
++    ).scalars():
++        out[(s.turi, s.birlik, s.employee_id)].append((s.amal_boshi, s.narx))
++    return out
++
++
++def stavka(jadval: Jadval, turi: str, birlik: str, d: date, employee_id: int | None = None) -> Decimal | None:
++    """Arrachining o'z stavkasi (chora) umumiydan ustun. `mes_*` birliklarida stavka yo'q bo'lsa 0 — egasining
++    qarori (2026-12-17): MES siz kesilgan MES detallari uchun ushlanmaydi, stavka faqat chora uchun qo'yiladi."""
++    kalitlar = (
++        [(turi, birlik, employee_id), (turi, birlik, None)] if employee_id is not None else [(turi, birlik, None)]
++    )
++    for kalit in kalitlar:
++        tarix = [nx for a, nx in jadval.get(kalit, []) if a <= d]
++        if tarix:
++            return tarix[-1]
++    return _0 if birlik in MESSIZ_NOL_BIRLIKLAR else None
++
++
++async def narxla(db: AsyncSession, q: MessizIsh) -> None:
++    """Summa — MES stavkasi bo'yicha (qotirilgan qator o'zgarmaydi)."""
++    if q.qotirilgan_at is not None:
++        return
++    jadval = await stavkalar(db)
++    summa, stavkasiz = _0, False
++    for birlik, hajm in hajmlar(q).items():
++        if hajm <= 0:
++            continue
++        narx = stavka(jadval, q.turi, birlik, q.kun, q.employee_id)
++        if narx is None:
++            stavkasiz = True
++        else:
++            summa += hajm * narx
++    q.summa, q.stavkasiz = summa.quantize(_Q, ROUND_HALF_UP), stavkasiz
++
++
++async def stavka_qosh(
++    db: AsyncSession,
++    turi: str,
++    birlik: str,
++    narx: Decimal,
++    amal_boshi: date,
++    user_id: int | None,
++    employee_id: int | None = None,
++) -> MessizStavka:
++    """`employee_id` — faqat shu arrachiga (qayta-qayta MES ga kirmay ishlaganga chora), aks holda hammaga."""
++    xato = []
++    if birlik not in MESSIZ_BIRLIKLAR:
++        xato.append(f"Noma'lum birlik: {birlik}")
++    if employee_id is not None:
++        emp = await db.get(Employee, employee_id)
++        if emp is None or emp.is_deleted:
++            xato.append("Hodim topilmadi")
++    band = await db.scalar(
++        select(IshHaqiVedomost.no).where(IshHaqiVedomost.holat == "tasdiqlangan", IshHaqiVedomost.gacha >= amal_boshi)
++    )
++    if band:
++        xato.append(f"{amal_boshi} dan keyingi davr {band} da tasdiqlangan — stavka keyingi sanadan o'zgaradi")
++    if await db.scalar(
++        select(MessizStavka.id).where(
++            MessizStavka.turi == turi,
++            MessizStavka.birlik == birlik,
++            MessizStavka.amal_boshi == amal_boshi,
++            MessizStavka.employee_id.is_(None) if employee_id is None else MessizStavka.employee_id == employee_id,
++            MessizStavka.is_deleted == False,  # noqa: E712
++        )
++    ):
++        xato.append(f"{amal_boshi} dan bu stavka allaqachon yozilgan")
++    if xato:
++        raise MessizXato(xato)
++    s = MessizStavka(
++        turi=turi, birlik=birlik, narx=narx, amal_boshi=amal_boshi, employee_id=employee_id, yozgan_id=user_id
++    )
++    db.add(s)
++    await db.flush()
++    # Hali qotmagan qatorlar yangi stavka bilan qayta baholanadi
++    shart = [
++        MessizIsh.turi == turi,
++        MessizIsh.qotirilgan_at.is_(None),
++        MessizIsh.kun >= amal_boshi,
++        MessizIsh.is_deleted == False,  # noqa: E712
++    ]
++    if employee_id is not None:
++        shart.append(MessizIsh.employee_id == employee_id)
++    for q in (await db.execute(select(MessizIsh).where(*shart))).scalars():
++        await narxla(db, q)
++    await db.flush()
++    return s
++
++
++class MessizXato(Exception):
++    def __init__(self, xatolar: list[str]) -> None:
++        super().__init__(" · ".join(xatolar))
++        self.xatolar = xatolar
++
++
++# ───────────────────────── to'lov va ushlanma ─────────────────────────
++async def tolangan(db: AsyncSession, ids: list[int]) -> dict[int, Decimal]:
++    """Kassaga to'langan (storno ayirilgan) summa — kassa jurnalidan, saqlanmaydi."""
++    if not ids:
++        return {}
++    bog: dict[int, int] = dict(
++        (
++            await db.execute(
++                select(MessizTolov.kassa_order_id, MessizTolov.messiz_ish_id).where(MessizTolov.messiz_ish_id.in_(ids))
++            )
++        )
++        .tuples()
++        .all()
++    )
++    out: dict[int, Decimal] = defaultdict(lambda: _0)
++    if not bog:
++        return out
++    for oid, storno_of, summa in (
++        await db.execute(
++            select(KassaOrder.id, KassaOrder.storno_of_id, KassaOrder.summa).where(
++                or_(KassaOrder.id.in_(list(bog)), KassaOrder.storno_of_id.in_(list(bog)))
++            )
++        )
++    ).all():
++        asl = storno_of if storno_of is not None else oid
++        out[bog[asl]] += summa
++    return out
++
++
++def _vedomostda() -> Any:
++    """MES siz ish bekor qilinmagan vedomostga (qoralama yoki tasdiqlangan) kirganmi."""
++    return exists(
++        select(IshHaqiUshlanma.id)
++        .join(IshHaqiVedomost, IshHaqiVedomost.id == IshHaqiUshlanma.vedomost_id)
++        .where(IshHaqiUshlanma.messiz_ish_id == MessizIsh.id, IshHaqiVedomost.holat != "bekor")
++    )
++
++
++SCHYOT_KALIT = "messiz"
++
++
++async def schyot(db: AsyncSession) -> str | None:
++    """Buxgalter tasdiqlagan MES siz ish schyoti (Buxgalteriya → Qoidalar, kalit `messiz`): ish haqidan ushlanma
++    (D 6710 — K shu) va kassaga to'lov (D kassa — K shu). Yo'q bo'lsa pul harakati yo'q — summa hodim qarzi."""
++    from app.modules.buxgalteriya.models import BuxQoida  # buxgalteriya kdt_ish ni bilmaydi
++
++    kod: str | None = await db.scalar(select(BuxQoida.schyot).where(BuxQoida.kalit == SCHYOT_KALIT))
++    return kod
++
++
++@dataclass
++class HodimQarzi:
++    employee_id: int
++    ishlar: int = 0
++    kirmasdan: int = 0
++    begona: int = 0
++    mes_detal: int = 0
++    detal: int = 0
++    oxirgi_kun: date | None = None
++    summa: Decimal = _0
++    tolangan: Decimal = _0
++    ushlangan: Decimal = _0
++    kechirilgan: Decimal = _0
++    qoldiq: Decimal = _0
++
++
++async def hodim_qarzlari(db: AsyncSession, employee_id: int | None = None) -> list[HodimQarzi]:
++    """Hodim bo'yicha MES siz ish (egasi: «aynan qaysi hodim qilgan bo'lsa shuning jadvalida turadi»).
++
++    `kirmasdan` — MES ga kirmay ishlagan davrlar soni: qayta-qayta buzganga chora (shaxsiy stavka) uchun.
++    `qoldiq` — hali to'lanmagan va ushlanmagan summa (kechirilgani hisobga olinmaydi)."""
++    q = select(MessizIsh).where(MessizIsh.is_deleted == False, MessizIsh.employee_id.is_not(None))  # noqa: E712
++    if employee_id is not None:
++        q = q.where(MessizIsh.employee_id == employee_id)
++    rows = list((await db.execute(q)).scalars())
++    ids = [r.id for r in rows]
++    toldi = await tolangan(db, ids)
++    ushlandi: dict[int, Decimal] = defaultdict(lambda: _0)
++    if ids:
++        for mi, summa in (
++            await db.execute(
++                select(IshHaqiUshlanma.messiz_ish_id, IshHaqiUshlanma.summa)
++                .join(IshHaqiVedomost, IshHaqiVedomost.id == IshHaqiUshlanma.vedomost_id)
++                .where(IshHaqiUshlanma.messiz_ish_id.in_(ids), IshHaqiVedomost.holat == "tasdiqlangan")
++            )
++        ).tuples():
++            if mi is not None:
++                ushlandi[mi] += summa
++    out: dict[int, HodimQarzi] = {}
++    for r in rows:
++        assert r.employee_id is not None
++        h = out.setdefault(r.employee_id, HodimQarzi(r.employee_id))
++        h.ishlar += 1
++        h.kirmasdan += r.turi == "kirmasdan"
++        h.begona += r.turi == "begona"
++        h.mes_detal += r.mes_detal_soni
++        h.detal += r.detal_soni
++        h.oxirgi_kun = r.kun if h.oxirgi_kun is None else max(h.oxirgi_kun, r.kun)
++        h.summa += r.summa
++        t, u = toldi.get(r.id, _0), ushlandi.get(r.id, _0)
++        h.tolangan += t
++        h.ushlangan += u
++        if r.kechirildi_at is not None:
++            h.kechirilgan += r.summa
++        else:
++            h.qoldiq += max(_0, r.summa - t - u)
++    return sorted(out.values(), key=lambda h: (-h.qoldiq, -h.kirmasdan, h.employee_id))
++
++
++@dataclass
++class Ushlanma:
++    messiz_ish_id: int
++    employee_id: int
++    summa: Decimal
++
++
++async def ushlanmaga(db: AsyncSession, gacha: date, vedomost_id: int | None = None) -> tuple[list[Ushlanma], list[str]]:
++    """`gacha` kunigacha bo'lgan, egasi bor, kechirilmagan, to'liq to'lanmagan va hali vedomostga kirmagan MES siz
++    ishlar — ish haqidan ushlanadi (`vedomost_id` berilsa — o'sha vedomostdagilari ham, tasdiqlashdagi qayta tekshiruv).
++    Ikkinchi qiymat — vedomostni to'xtatadigan xatolar (stavkasi yo'q).
++
++    Buxgalter MES siz ish schyotini (`BuxQoida` `messiz`) hali tasdiqlamagan bo'lsa — HECH NARSA ushlanmaydi:
++    egasining qarori (2026-12-17) bilan summa shu paytgacha xatoni qilgan hodimning bo'ynida (qarz jadvalida) turadi."""
++    if await schyot(db) is None:
++        return [], []
++    shart = and_(
++        MessizIsh.is_deleted == False,  # noqa: E712
++        MessizIsh.employee_id.is_not(None),
++        MessizIsh.kechirildi_at.is_(None),
++        MessizIsh.kun <= gacha,
++        or_(MessizIsh.turi == "begona", MessizIsh.yopilgan_at.is_not(None)),
++    )
++    ichida = ~_vedomostda()
++    if vedomost_id is not None:
++        ichida = or_(
++            ichida,
++            exists(
++                select(IshHaqiUshlanma.id).where(
++                    IshHaqiUshlanma.messiz_ish_id == MessizIsh.id, IshHaqiUshlanma.vedomost_id == vedomost_id
++                )
++            ),
++        )
++    qatorlar = list((await db.execute(select(MessizIsh).where(shart, ichida).order_by(MessizIsh.id))).scalars())
++    toldi = await tolangan(db, [q.id for q in qatorlar])
++    out, xato = [], []
++    stavkasiz = [q for q in qatorlar if q.stavkasiz]
++    if stavkasiz:
++        xato.append(f"MES siz ish stavkasi yo'q: {len(stavkasiz)} ta yozuv (Tannarx → MES siz ish stavkalari)")
++    for q in qatorlar:
++        qoldiq = q.summa - toldi.get(q.id, _0)
++        if qoldiq > 0 and q.employee_id is not None:
++            out.append(Ushlanma(q.id, q.employee_id, qoldiq.quantize(_Q, ROUND_HALF_UP)))
++    return out, xato
++
++
++async def qotir(db: AsyncSession, vedomost_id: int) -> None:
++    """Vedomost tasdiqlandi — undagi MES siz ishlar qotadi (keyingi yozuvlar yangi qatorga tushadi)."""
++    now = datetime.now(UTC)
++    for q in (
++        await db.execute(
++            select(MessizIsh).where(
++                MessizIsh.id.in_(
++                    select(IshHaqiUshlanma.messiz_ish_id).where(
++                        IshHaqiUshlanma.vedomost_id == vedomost_id, IshHaqiUshlanma.messiz_ish_id.is_not(None)
++                    )
++                )
++            )
++        )
++    ).scalars():
++        q.qotirilgan_at = now
++
++
++# ───────────────────────── harakatsizlik va jonli holat ─────────────────────────
++async def faollik(db: AsyncSession, machine_id: int) -> None:
++    """Stanok ishlayapti — brigadaning harakatsizlik soati yangilanadi (`tasks.close_idle_sessions`).
++    Plaginning davriy `GET /crew` so'rovi ATAYLAB faollik emas; bu — haqiqiy kesim (list/detal/ish vaqti)."""
++    for s in await crew_sessions(db, machine_id):
++        if s.user_id is not None:
++            await touch_activity(rate_limiter.client, s.user_id)
++
++
++async def jonli(db: AsyncSession, machine_id: int, agent_id: int | None) -> None:
++    """Andon jonli holati (TTL 90 s) — oxirgi `state` hodisasidan; plagin statistikasi har daqiqada yangilaydi."""
++    ev = (
++        await db.execute(
++            select(AndonEvent)
++            .where(AndonEvent.machine_id == machine_id, AndonEvent.kind == "state", AndonEvent.is_deleted == False)  # noqa: E712
++            .order_by(AndonEvent.happened_at.desc(), AndonEvent.id.desc())
++            .limit(1)
++        )
++    ).scalar_one_or_none()
++    if ev is None or ev.state is None:
++        return
++    since = int(ev.happened_at.timestamp())
++    live = {
++        "state": ev.state,
++        "since": since,
++        "lamps": None,
++        "part_count": None,
++        "agent_id": agent_id,
++        "updated_at": int(datetime.now(UTC).timestamp()),
++    }
++    if await save_live(machine_id, live):
++        await ws_manager.publish(
++            "andon.state",
++            {"machine_id": machine_id, "state": ev.state, "since": since, "lamps": None},
++            machine_id=machine_id,
++        )
++
++
++# ───────────────────────── MES siz kesilgan MES detallari -> «kesildi» ─────────────────────────
++async def belgila(db: AsyncSession, machine_id: int, agent_id: int | None, agent_name: str) -> int:
++    """Arrachi kirgach: MES siz kesilgan MES buyurtmasi detallari uchun HAQSIZ skan (egasi: «ha, shunday belgilansin»).
++
++    Skan arrachining aktiv smenasiga yoziladi (progress, keyingi post uni ko'radi), lekin `KdtHaqsizSkan` orqali
++    ish haqiga kirmaydi — bu ish `MessizIsh` da baholangan. Chek CHIQARILMAYDI (detal allaqachon stanokdan
++    ketgan bo'lishi mumkin) — kerak bo'lsa arrachi plagindagi «Chekni qayta chiqarish» bilan chiqaradi.
++    Har detal alohida commit: `finalize_scan` va `log_rejected_scan` o'zlari commit/rollback qiladi — shuning uchun
++    yozuvlar oldindan oddiy qiymatlarga olinadi va natija `UPDATE` bilan yoziladi (rollback obyektlarni eskirtiradi)."""
++    machine = await db.get(Machine, machine_id)
++    if machine is None:
++        return 0
++    try:
++        await active_session(db, machine)
++    except ScanRejected:
++        return 0  # arrachi yo'q — keyingi partiyada
++    navbat = [
++        (yid, dict(m), vaqt)
++        for yid, m, vaqt in (
++            await db.execute(
++                select(KdtIshYozuv.yozuv_id, KdtIshYozuv.malumot, KdtIshYozuv.vaqt)
++                .where(
++                    KdtIshYozuv.machine_id == machine_id,
++                    KdtIshYozuv.tur == "detal",
++                    KdtIshYozuv.mes == False,  # noqa: E712
++                    KdtIshYozuv.natija.is_(None),
++                )
++                .order_by(KdtIshYozuv.seq)
++                .limit(_BELGILASH_MAX)
++            )
++        ).all()
++    ]
++
++    async def natija(yid: str, matn: str) -> None:
++        await db.execute(
++            update(KdtIshYozuv)
++            .where(KdtIshYozuv.machine_id == machine_id, KdtIshYozuv.yozuv_id == yid)
++            .values(natija=matn[:300])
++        )
++
++    soni = 0
++    for yid, y, kesilgan_at in navbat:
++        try:
++            natija_bor = await _belgila_bitta(db, machine_id, agent_id, agent_name, yid, y, kesilgan_at, natija)
++        except Exception as exc:  # noqa: BLE001 — bitta «zaharli» yozuv keyingilarini abadiy to'smasin
++            log.exception("kdt_ish.belgila: yozuv %s", yid)
++            await db.rollback()
++            await natija(yid, f"xato: {type(exc).__name__}")
++            await db.commit()
++            continue
++        if natija_bor is None:
++            break
++        soni += natija_bor
++    await db.commit()
++    return soni
++
++
++async def _belgila_bitta(
++    db: AsyncSession,
++    machine_id: int,
++    agent_id: int | None,
++    agent_name: str,
++    yid: str,
++    y: dict[str, Any],
++    kesilgan_at: datetime,
++    natija: Callable[[str, str], Awaitable[None]],
++) -> int | None:
++    """Bitta yozuv: 1 — belgilandi, 0 — natija yozildi (belgilanmadi), None — stanok/post yo'q (to'xtash)."""
++    machine = await db.get(Machine, machine_id)  # rollback'dan keyin qayta yuklanadi
++    post = await db.get(Post, machine.post_id) if machine is not None else None
++    if machine is None or post is None:
++        return None
++    label, buyurtma = _int(y.get("label")) or 0, str(y.get("buyurtma") or "").strip()
++    if not _mesniki(y):
++        await natija(yid, "begona fayl detali — MES buyurtmasi emas")
++        return 0
++    if label <= 0 or not buyurtma:
++        await natija(yid, "MES detali, lekin label yoki buyurtma raqami yo'q — belgilanmadi")
++        return 0
++    order_id = await db.scalar(
++        select(Order.id).where(
++            Order.number == buyurtma,
++            Order.is_deleted == False,  # noqa: E712
++            Order.status != OrderStatus.CANCELLED,
++        )
++    )
++    part_id = (
++        await db.scalar(
++            select(Part.id)
++            .where(Part.order_id == order_id, Part.label_num == label, Part.is_deleted == False)  # noqa: E712
++            .order_by(Part.id)
++            .limit(1)
++        )
++        if order_id is not None
++        else None
++    )
++    if part_id is None:
++        await natija(yid, f"«{buyurtma}» buyurtmasida {label}-detal topilmadi")
++        return 0
++    # Plagin MES ochiq paytda saqlagan nusxalar ro'yxatidan chekni stanokning o'zida chiqargan bo'lsa — AYNAN o'sha
++    # nusxa (yorliqdagi QR keyingi postlarda skanlanadi); aks holda ARRA dan o'tmagan birinchi nusxa
++    chek = str(y.get("chek") or "").strip()
++    lokal_chek = False
++    qr: str | None = None
++    if chek and not chek.startswith(CHEK_PREFIKS):
++        nusxa = (
++            await db.execute(
++                select(PartInstance.id, PartInstance.part_id).where(
++                    PartInstance.qr_text == chek,
++                    PartInstance.is_deleted == False,  # noqa: E712
++                )
++            )
++        ).first()
++        if nusxa is not None and nusxa.part_id == part_id:
++            if await db.scalar(
++                select(Scan.id)
++                .where(
++                    Scan.instance_id == nusxa.id,
++                    Scan.post_id == post.id,
++                    Scan.is_cancelled == False,  # noqa: E712
++                    Scan.is_deleted == False,  # noqa: E712
++                )
++                .limit(1)
++            ):
++                await natija(yid, f"{chek}: stanokdagi chekdagi nusxa ARRA dan allaqachon o'tgan")
++                return 0
++            qr, lokal_chek = chek, True
++    if qr is None:
++        qr = await db.scalar(
++            select(PartInstance.qr_text)
++            .where(
++                PartInstance.part_id == part_id,
++                PartInstance.is_deleted == False,  # noqa: E712
++                ~exists(
++                    select(Scan.id).where(
++                        Scan.instance_id == PartInstance.id,
++                        Scan.post_id == post.id,
++                        Scan.is_cancelled == False,  # noqa: E712
++                        Scan.is_deleted == False,  # noqa: E712
++                    )
++                ),
++            )
++            .order_by(PartInstance.instance_no)
++            .limit(1)
++        )
++    if qr is None:
++        await natija(yid, f"{buyurtma} {label}-detal: hamma nusxa ARRA dan allaqachon o'tgan")
++        return 0
++    await db.commit()  # oldingi natijalar saqlansin — rad etilgan skan rollback qiladi
++    try:
++        session = await active_session(db, machine)
++        outcome = await record_scan_at(
++            db,
++            machine=machine,
++            post=post,
++            session=session,
++            qr_text=qr,
++            client_event_id=f"kdt-{yid}",
++            from_agent=True,
++        )
++    except ScanRejected as exc:
++        await log_rejected_scan(db, exc, qr, source=f" (KDT, MES siz kesilgan, {agent_name})")
++        await natija(yid, f"rad: {exc.code} {exc.message}")
++        await db.commit()
++        return 0
++    if not outcome.duplicate:
++        db.add(KdtHaqsizSkan(scan_id=outcome.scan.id, machine_id=machine_id, yozuv_id=yid, kesilgan_at=kesilgan_at))
++    if lokal_chek:  # yorliq stanokda chiqqan — MES uni qayta chiqarmasin
++        await db.execute(
++            update(PartInstance)
++            .where(PartInstance.qr_text == qr, PartInstance.label_printed_at.is_(None))
++            .values(label_printed_at=kesilgan_at, label_post_id=post.id)
++        )
++    if lokal_chek:
++        izoh = " — chek stanokda chiqqan"
++    elif chek.startswith(CHEK_PREFIKS):
++        izoh = " — stanokdagi chekda MES QR yo'q: MES chekini chiqarib yopishtiring"
++    else:
++        izoh = ""
++    await natija(yid, f"belgilandi (haqsiz skan): {qr}{izoh}")
++    await finalize_scan(db, outcome, source=f" (KDT, MES siz kesilgan — haqsiz, {agent_name})", agent_id=agent_id)
++    return 1
++
++
++async def holat_xulosa(db: AsyncSession, ids: list[int]) -> dict[int, str]:
++    """`egasiz` | `ochiq` (hodim qarzi) | `vedomostda` | `ushlandi` | `tolangan` | `ushlanmaydi` (summa 0) |
++    `kechirildi` — ro'yxat uchun."""
++    if not ids:
++        return {}
++    toldi = await tolangan(db, ids)
++    ved: dict[int | None, str] = dict(
++        (
++            await db.execute(
++                select(IshHaqiUshlanma.messiz_ish_id, IshHaqiVedomost.holat)
++                .join(IshHaqiVedomost, IshHaqiVedomost.id == IshHaqiUshlanma.vedomost_id)
++                .where(IshHaqiUshlanma.messiz_ish_id.in_(ids), IshHaqiVedomost.holat != "bekor")
++            )
++        )
++        .tuples()
++        .all()
++    )
++    out: dict[int, str] = {}
++    for q in (await db.execute(select(MessizIsh).where(MessizIsh.id.in_(ids)))).scalars():
++        if q.kechirildi_at is not None:
++            out[q.id] = "kechirildi"
++        elif ved.get(q.id) == "tasdiqlangan":
++            out[q.id] = "ushlandi"
++        elif q.summa > 0 and toldi.get(q.id, _0) >= q.summa:
++            out[q.id] = "tolangan"
++        elif q.summa == 0 and not q.stavkasiz and q.employee_id is not None:
++            out[q.id] = "ushlanmaydi"  # faqat MES detallari (stavka 0) — egasi: ushlanmaydi
++        elif ved.get(q.id) == "qoralama":
++            out[q.id] = "vedomostda"
++        elif q.employee_id is None:
++            out[q.id] = "egasiz"
++        else:
++            out[q.id] = "ochiq"
++    return out
++
++
++async def oxirgi_yozuv_vaqti(db: AsyncSession, machine_id: int) -> datetime | None:
++    vaqt: datetime | None = await db.scalar(
++        select(func.max(KdtIshYozuv.vaqt)).where(KdtIshYozuv.machine_id == machine_id)
++    )
++    return vaqt
+diff --git a/backend/app/modules/tannarx/models.py b/backend/app/modules/tannarx/models.py
+index a1fb2de9..0308bc1a 100644
+--- a/backend/app/modules/tannarx/models.py
++++ b/backend/app/modules/tannarx/models.py
+@@ -76,6 +76,35 @@ class IshHaqiQator(BaseModel):
+     summa: Mapped[Decimal] = mapped_column(Numeric(16, 2), kw_only=True)
+ 
+ 
++class IshHaqiUshlanma(BaseModel):
++    """Vedomostdagi ushlanma: hodimning ish haqidan ushlanadigan summa (EKO 10a, egasining qarori 2026-12-17).
++
++    Hozircha yagona sabab — `messiz`: KDT stanogida MES siz qilingan ish (`kdt_ish.MessizIsh`), kassaga to'lanmagan
++    qoldig'i. Kelajakdagi jarima/KPI ushlanmalari ham shu jadvalga `sabab` bilan tushadi. Vedomost bekor qilinsa
++    qatorlar tarix bo'lib qoladi — MES siz ish yana keyingi vedomostga tushadi (bog'lanish vedomost holatidan)."""
++
++    __tablename__ = "ish_haqi_ushlanma"
++    __table_args__ = (
++        Index(
++            "ux_ish_haqi_ushlanma_messiz",
++            "vedomost_id",
++            "messiz_ish_id",
++            unique=True,
++            postgresql_where=text("messiz_ish_id IS NOT NULL"),
++        ),
++    )
++
++    vedomost_id: Mapped[int] = mapped_column(
++        ForeignKey("ish_haqi_vedomost.id", ondelete="CASCADE"), index=True, kw_only=True
++    )
++    employee_id: Mapped[int] = mapped_column(ForeignKey("employee.id"), kw_only=True)
++    sabab: Mapped[str] = mapped_column(String(20), default="messiz", kw_only=True)
++    messiz_ish_id: Mapped[int | None] = mapped_column(
++        ForeignKey("messiz_ish.id"), index=True, default=None, kw_only=True
++    )
++    summa: Mapped[Decimal] = mapped_column(Numeric(16, 2), kw_only=True)
++
++
+ class StanokNarx(BaseModel):
+     """Stanok soatining narxi (amortizatsiya + elektr + xizmat), `amal_boshi` dan. Buyurtmaning boshqaruv
+     tannarxiga ideal sikl vaqti bo'yicha, OEE yo'qotishiga — yo'qotilgan vaqt bo'yicha qo'shiladi."""
+diff --git a/backend/app/modules/tannarx/routes.py b/backend/app/modules/tannarx/routes.py
+index 8b161033..3af66dd8 100644
+--- a/backend/app/modules/tannarx/routes.py
++++ b/backend/app/modules/tannarx/routes.py
+@@ -75,6 +75,18 @@ class VedomostRead(BaseModel):
+     yaratgan: str | None = None
+     tasdiqlagan: str | None = None
+     qatorlar: list[HaqQator] = []
++    #: Ushlanmalar (KDT: MES siz qilingan ish, kassaga to'lanmagan qoldig'i) va to'lanadigan sof summa
++    ushlanma_jami: Decimal = Decimal(0)
++    sof: Decimal = Decimal(0)
++    ushlanmalar: list["UshlanmaQator"] = []
++
++
++class UshlanmaQator(BaseModel):
++    employee_id: int
++    hodim: str
++    sabab: str
++    messiz_ish_id: int | None
++    summa: Decimal
+ 
+ 
+ class VedomostIn(BaseModel):
+@@ -199,9 +211,23 @@ async def _vedomost_read(db: SessionDep, v: IshHaqiVedomost, qatorlar: bool = Fa
+     r = VedomostRead.model_validate(v).model_copy(
+         update={"yaratgan": ism.get(v.yaratgan_id or 0), "tasdiqlagan": ism.get(v.tasdiqlagan_id or 0)}
+     )
++    ush = await t.vedomost_ushlanmalari(db, v.id)
++    r.ushlanma_jami = sum((u.summa for u in ush), Decimal(0))
++    r.sof = v.jami - r.ushlanma_jami
+     if qatorlar:
+         rows = list((await db.execute(select(IshHaqiQator).where(IshHaqiQator.vedomost_id == v.id))).scalars())
+         r.qatorlar = await _qatorlar(db, rows)
++        nom = await t.hodim_nomlari(db, {u.employee_id for u in ush})
++        r.ushlanmalar = [
++            UshlanmaQator(
++                employee_id=u.employee_id,
++                hodim=nom.get(u.employee_id, "—"),
++                sabab=u.sabab,
++                messiz_ish_id=u.messiz_ish_id,
++                summa=u.summa,
++            )
++            for u in ush
++        ]
+     return r
+ 
+ 
+diff --git a/backend/app/modules/tannarx/service.py b/backend/app/modules/tannarx/service.py
+index d11a81f0..1d393ecc 100644
+--- a/backend/app/modules/tannarx/service.py
++++ b/backend/app/modules/tannarx/service.py
+@@ -8,7 +8,7 @@ from sqlalchemy import select
+ from sqlalchemy.ext.asyncio import AsyncSession
+ 
+ from app.modules.tannarx import services
+-from app.modules.tannarx.models import IshHaqiQator
++from app.modules.tannarx.models import IshHaqiQator, IshHaqiUshlanma
+ 
+ 
+ async def buyurtma_mehnati(db: AsyncSession, order_ids: list[int]) -> dict[int, Decimal]:
+@@ -41,3 +41,26 @@ async def hisoblangan(db: AsyncSession) -> list[Hisoblangan]:
+         v = by[q.vedomost_id]
+         out.append(Hisoblangan(v.id, v.no, v.gacha, nom.get(q.employee_id, f"hodim {q.employee_id}"), q.summa))
+     return out
++
++
++async def ushlanmalar(db: AsyncSession) -> list[Hisoblangan]:
++    """Tasdiqlangan vedomost ushlanmalari (MES siz ish) — buxgalteriya uchun: D 6710 — K 9390 (ish haqi qarzi kamayadi,
++    boshqa daromad). Hodim bo'yicha jamlangan."""
++    out: list[Hisoblangan] = []
++    vlar = await services.tasdiqlanganlar(db)
++    if not vlar:
++        return out
++    qatorlar = list(
++        (
++            await db.execute(select(IshHaqiUshlanma).where(IshHaqiUshlanma.vedomost_id.in_([v.id for v in vlar])))
++        ).scalars()
++    )
++    nom = await services.hodim_nomlari(db, {q.employee_id for q in qatorlar})
++    by = {v.id: v for v in vlar}
++    jam: dict[tuple[int, int], Decimal] = {}
++    for q in qatorlar:
++        jam[(q.vedomost_id, q.employee_id)] = jam.get((q.vedomost_id, q.employee_id), Decimal(0)) + q.summa
++    for (vid, emp), summa in jam.items():
++        v = by[vid]
++        out.append(Hisoblangan(v.id, v.no, v.gacha, nom.get(emp, f"hodim {emp}"), summa))
++    return out
+diff --git a/backend/app/modules/tannarx/services.py b/backend/app/modules/tannarx/services.py
+index 9f5e163c..c63d8327 100644
+--- a/backend/app/modules/tannarx/services.py
++++ b/backend/app/modules/tannarx/services.py
+@@ -21,13 +21,14 @@ from datetime import UTC, date, datetime, time, timedelta
+ from decimal import ROUND_HALF_UP, Decimal
+ from typing import Any
+ 
+-from sqlalchemy import Integer, and_, cast, func, or_, select
++from sqlalchemy import Integer, and_, cast, exists, func, or_, select
+ from sqlalchemy.ext.asyncio import AsyncSession
+ 
+ from app.core.config import TASHKENT_TZ
+ from app.models import Employee, Part, PartRoute, Post, Scan, WorkSession
+ from app.models.enums import SessionStatus
+-from app.modules.tannarx.models import IshHaqiQator, IshHaqiVedomost, IshStavka
++from app.modules.kdt_ish.models import KdtHaqsizSkan
++from app.modules.tannarx.models import IshHaqiQator, IshHaqiUshlanma, IshHaqiVedomost, IshStavka
+ from app.services.metrics import part_volume
+ 
+ _0 = Decimal(0)
+@@ -123,6 +124,9 @@ async def skan_haqlari(db: AsyncSession, dan: date, gacha: date, order_ids: list
+             or_(WorkSession.admin_yopishi_sabab.is_(None), WorkSession.admin_yopgan_at.is_not(None)),
+             Scan.is_cancelled == False,  # noqa: E712
+             Scan.is_deleted == False,  # noqa: E712
++            # KDT: MES siz kesilgan MES detali uchun yozilgan haqsiz skan (egasining qarori 2026-12-17) — progress
++            # uchun, ish haqiga emas: bu ish `kdt_ish.MessizIsh` da baholangan va ushlanadi
++            ~exists(select(KdtHaqsizSkan.id).where(KdtHaqsizSkan.scan_id == Scan.id)),
+             Scan.created_at >= _vaqt(dan),
+             Scan.created_at < _vaqt(gacha + timedelta(days=1)),
+         )
+@@ -241,6 +245,10 @@ async def vedomost_yarat(db: AsyncSession, dan: date, gacha: date, user_id: int
+         xato.append("Stavka yo'q: " + ", ".join(f"{nom.get(k, k)} ({n} skan)" for k, n in stavkasiz.items()))
+     if not haqlar:
+         xato.append("Bu davrda skan yo'q")
++    from app.modules.kdt_ish import service as kdt_ish  # aylanma import: kdt_ish tannarx modellarini o'qiydi
++
++    ushlanmalar, ush_xato = await kdt_ish.ushlanmaga(db, gacha)
++    xato += ush_xato
+     if xato:
+         raise TannarxXato(xato)
+     j = _jamla(haqlar)
+@@ -257,10 +265,31 @@ async def vedomost_yarat(db: AsyncSession, dan: date, gacha: date, user_id: int
+     await db.flush()
+     for (emp, post_id), a in j.items():
+         db.add(IshHaqiQator(vedomost_id=v.id, employee_id=emp, post_id=post_id, hajm=a[0], skanlar=a[1], summa=a[2]))
++    # Ushlanma: KDT stanogida MES siz qilingan, kassaga to'lanmagan ish (egasining qarori 2026-12-17)
++    for u in ushlanmalar:
++        db.add(
++            IshHaqiUshlanma(
++                vedomost_id=v.id,
++                employee_id=u.employee_id,
++                sabab="messiz",
++                messiz_ish_id=u.messiz_ish_id,
++                summa=u.summa,
++            )
++        )
+     await db.flush()
+     return v
+ 
+ 
++async def vedomost_ushlanmalari(db: AsyncSession, vedomost_id: int) -> list[IshHaqiUshlanma]:
++    return list(
++        (
++            await db.execute(
++                select(IshHaqiUshlanma).where(IshHaqiUshlanma.vedomost_id == vedomost_id).order_by(IshHaqiUshlanma.id)
++            )
++        ).scalars()
++    )
++
++
+ async def vedomost_tasdiq(db: AsyncSession, vedomost_id: int, user_id: int | None) -> IshHaqiVedomost:
+     v = await db.get(IshHaqiVedomost, vedomost_id, with_for_update=True)
+     if v is None:
+@@ -280,9 +309,23 @@ async def vedomost_tasdiq(db: AsyncSession, vedomost_id: int, user_id: int | Non
+         }
+         if {k: a[2] for k, a in yangi.items()} != eski:
+             xato.append("Vedomost yozilgandan keyin skanlar o'zgargan — uni bekor qilib, qaytadan hisoblang")
++        # MES siz ish ushlanmalari ham qayta: kassaga to'langan, kechirilgan yoki yangi kelgan bo'lsa — rad
++        from app.modules.kdt_ish import service as kdt_ish
++
++        hozir, ush_xato = await kdt_ish.ushlanmaga(db, v.gacha, vedomost_id=v.id)
++        xato += ush_xato
++        saqlangan = {u.messiz_ish_id: u.summa for u in await vedomost_ushlanmalari(db, v.id) if u.sabab == "messiz"}
++        if {u.messiz_ish_id: u.summa for u in hozir} != saqlangan:
++            xato.append(
++                "Vedomost yozilgandan keyin MES siz ish ushlanmalari o'zgargan (to'lov, kechirish yoki yangi ish)"
++                " — uni bekor qilib, qaytadan hisoblang"
++            )
+     if xato:
+         raise TannarxXato(xato)
+     v.holat, v.tasdiqlagan_id, v.tasdiqlangan_at = "tasdiqlangan", user_id, datetime.now(UTC)
++    from app.modules.kdt_ish import service as kdt_ish
++
++    await kdt_ish.qotir(db, v.id)
+     await db.flush()
+     return v
+ 
+diff --git a/backend/app/services/labels.py b/backend/app/services/labels.py
+index 36da86b7..2983c0b0 100644
+--- a/backend/app/services/labels.py
++++ b/backend/app/services/labels.py
+@@ -33,7 +33,8 @@ class LabelData:
+     edges: dict[str, Any]  # side -> {"mat": ..., "symbol": ...}
+     xnc_summary: dict[str, Any]
+     label_num: int | None
+-    printed_at: datetime
++    #: None — sanasiz chek (KDT stanogi uni oldindan oladi va kesilgan vaqtni o'zi qo'shadi, SANA_JOYI)
++    printed_at: datetime | None
+     # Haqiqiy teshiklar (cutmap'dan): {"l","w","bores":[{x,y,d,thru}],"edge":[{side,pos,d,dp}]}
+     holes: dict[str, Any] | None = None
+     texture: bool = False  # tekstura yo'nalishi qulflangan (uzunlik bo'ylab)
+@@ -142,6 +143,9 @@ _FONT_BOLD = (
+ )
+ 
+ _MM = 8  # piksel/mm — 203 dpi (8 dot/mm), ya'ni 80x60 mm blank = 640x480 px
++#: Detal chekidagi sana joyi (x, y mm, o'ng-yuqori langar; shrift mm). KDT plagini MES chekini oldindan
++#: SANASIZ oladi (`kdt_ish.routes.bridge_kdt_cheklar_oldindan`) va kesilgan vaqtni aynan shu joyga yozadi.
++SANA_JOYI = (52.0, 53.2, 2.5)
+ 
+ 
+ def _teksturasiz(band: list[tuple[int, int]], joylar: tuple[int, ...]) -> list[int]:
+@@ -586,7 +590,8 @@ def render_label_png(d: LabelData) -> bytes:  # noqa: C901 — chiziqli layout k
+     text(5, 49, d.material, 2.9, bold=True, max_mm=36)
+     if d.texture:
+         text(42, 49, "TEKSTURA", 2.6, bold=True)
+-    text(52, 53.2, d.printed_at.strftime("%Y.%m.%d %H:%M"), 2.5, anchor="ra")
++    if d.printed_at is not None:
++        text(SANA_JOYI[0], SANA_JOYI[1], d.printed_at.strftime("%Y.%m.%d %H:%M"), SANA_JOYI[2], anchor="ra")
+ 
+     # ============ O'NG USTUN: QR (tepada) + eskiz ============
+     qr = qrcode.make(d.qr_text, box_size=2, border=0)
+diff --git a/scripts/oracles/fixtures/kdt_ish/stend_jurnal.jsonl b/scripts/oracles/fixtures/kdt_ish/stend_jurnal.jsonl
+new file mode 100644
+index 00000000..c834af27
+--- /dev/null
++++ b/scripts/oracles/fixtures/kdt_ish/stend_jurnal.jsonl
+@@ -0,0 +1,7 @@
++{"m":"{\"id\":\"f482db5e8ead4f19b8e6899aacb7e785\",\"seq\":1,\"vaqt\":\"2026-12-17T10:50:14.333+05:00\",\"tur\":\"holat\",\"mes\":false,\"arrachi_id\":null,\"andon\":{\"type\":\"state\",\"session\":\"kdt2612171050\",\"seq\":1,\"ts\":1797486614,\"state\":\"PROCESSING\"},\"oldingi\":\"\"}","h":"bd0ae78924c6d75c38210ea38cf4350b"}
++{"m":"{\"id\":\"d2d7f613d3304b0fa0262765ac5caf58\",\"seq\":2,\"vaqt\":\"2026-12-17T10:50:15.879+05:00\",\"tur\":\"list\",\"mes\":false,\"arrachi_id\":null,\"fayl\":\"B-1 LDSP.xml\",\"fayl_hash\":\"abc123\",\"ish_guid\":\"\",\"list_guid\":\"\",\"list_no\":1,\"material\":\"LDSP Oq\",\"qalinlik\":16,\"uzunlik\":2800,\"eni\":2070,\"buyurtma\":\"B-1\",\"mes_fayl\":true,\"mes_ish_id\":null,\"oldingi\":\"bd0ae78924c6d75c38210ea38cf4350b\"}","h":"52c1ec42256418b6b81ae118a5e52085"}
++{"m":"{\"id\":\"8acfae4dccb74d6eb3680d32d8e61606\",\"seq\":3,\"vaqt\":\"2026-12-17T10:50:16.562+05:00\",\"tur\":\"detal\",\"mes\":false,\"arrachi_id\":null,\"fayl\":\"B-1 LDSP.xml\",\"detal_id\":\"P1\",\"uzunlik\":700,\"eni\":500,\"tekstura\":0,\"material\":\"LDSP Oq\",\"qalinlik\":16,\"label\":114,\"buyurtma\":\"B-1\",\"skan\":false,\"oldingi\":\"52c1ec42256418b6b81ae118a5e52085\"}","h":"89b7240394be92de9b62e127b86a1aef"}
++{"m":"{\"id\":\"e87eea1283c04e7b885a60675313a6ef\",\"seq\":4,\"vaqt\":\"2026-12-17T10:50:16.563+05:00\",\"tur\":\"detal\",\"mes\":false,\"arrachi_id\":null,\"fayl\":\"B-1 LDSP.xml\",\"detal_id\":\"P2\",\"uzunlik\":450,\"eni\":300,\"tekstura\":0,\"material\":\"LDSP Oq\",\"qalinlik\":16,\"label\":115,\"buyurtma\":\"B-1\",\"skan\":false,\"oldingi\":\"89b7240394be92de9b62e127b86a1aef\"}","h":"9d5c26aaf8e5b294f22d3a33ada567ab"}
++{"m":"{\"id\":\"a730a913d5c24f5ba7f97bc347331ec5\",\"seq\":5,\"vaqt\":\"2026-12-17T10:50:17.265+05:00\",\"tur\":\"list_tugadi\",\"mes\":false,\"arrachi_id\":null,\"list_guid\":\"\",\"fayl\":\"B-1 LDSP.xml\",\"oldingi\":\"9d5c26aaf8e5b294f22d3a33ada567ab\"}","h":"5f8c9993175bf77e1a102d44a9d0ba3e"}
++{"m":"{\"id\":\"7191199e1f564e42827ba1947398d295\",\"seq\":6,\"vaqt\":\"2026-12-17T10:50:27.532+05:00\",\"tur\":\"mes_kirish\",\"mes\":true,\"arrachi_id\":7,\"ism\":\"Sinov Arrachi\",\"usul\":\"parol/beyjik\",\"oldingi\":\"5f8c9993175bf77e1a102d44a9d0ba3e\"}","h":"8a047caf9760a219d3c8af1d526322fa"}
++{"m":"{\"id\":\"e25f281375e24bd2adce9bf7e0eb7272\",\"seq\":7,\"vaqt\":\"2026-12-17T10:50:28.049+05:00\",\"tur\":\"detal\",\"mes\":true,\"arrachi_id\":7,\"fayl\":\"B-1 LDSP.xml\",\"detal_id\":\"P1\",\"uzunlik\":700,\"eni\":500,\"tekstura\":0,\"material\":\"LDSP Oq\",\"qalinlik\":16,\"label\":114,\"buyurtma\":\"B-1\",\"skan\":true,\"oldingi\":\"8a047caf9760a219d3c8af1d526322fa\"}","h":"4c023e6b63d4abf151e1fcd9c700b2c4"}
+diff --git a/scripts/oracles/kdt_ish_oracle.py b/scripts/oracles/kdt_ish_oracle.py
+new file mode 100644
+index 00000000..70e39667
+--- /dev/null
++++ b/scripts/oracles/kdt_ish_oracle.py
+@@ -0,0 +1,702 @@
++"""KDT pilniy sentr plagini — ish jurnali, MES siz ish, ishlar navbati (egasining qarori 2026-12-17).
++
++Kirish ma'lumoti — HAQIQIY plagin jurnali: `fixtures/kdt_ish/stend_jurnal.jsonl` (C# plagin stendda yozgan,
++`07_mebelix_kdt_plugin/src/Hisob.cs`): arrachi kirmasdan 1 list + 2 MES detali kesildi, keyin kirdi (arrachi_id=7),
++keyin yana 1 detal (skan bilan). Qolgan yozuvlar shu yerda plagin formatida davom ettiriladi.
++
++Tekshiriladigan xulq (hammasi HAQIQIY handler va Postgres orqali):
++
++    1) plagin jurnali qabul qilinadi, zanjir (C# xeshi) to'g'ri — `zanjir=ok`
++    2) takror yuborilgan partiya — hammasi `takror`, hech narsa ikki marta yozilmaydi
++    3) `holat` -> andon_event (OYY), `stat` -> machine_saw_stat + tig' hisobi
++    4) kirmasdan qilingan ish — bitta `messiz_ish` (kirmasdan), kirgan arrachiga yozilgan
++    5) MES siz kesilgan MES detallari «kesildi» (haqsiz skan) va ish haqiga KIRMAYDI
++    6) kirib turib begona fayl kesildi — `messiz_ish` (begona) va stavka bo'yicha summa
++    7) zanjir uzilsa (yozuv o'chirilgan) — `zanjir=uzilgan`, yozuv baribir saqlanadi
++    8) kassaga qisman to'lov — qoldiq kamayadi; storno — qaytadi
++    9) ushlanmaga — to'lanmagan qoldiq ish haqidan ushlanadi
++   10) ishlar navbati: prioritet tartibi, mijoz nomi, KDT fayli; fayl yuklab olinadi
++   11) buzuq qator butun partiyani yiqitmaydi (`buzuq`)
++   12) buxgalter «messiz» schyotini tasdiqlamaguncha — ushlanma yo'q, kassaga to'lov 422, summa hodim qarzida
++   13) chek: stanokda chiqqan chek QR'i saqlanadi; MES nusxasi QR'i bo'lsa AYNAN o'sha nusxa «kesildi» bo'ladi;
++       cheklar QR / № / fayl bo'yicha topiladi va printer agentiga qayta chiqariladi (KDT cheki — PNG)
++   14) MES detali stavkasi yozilmagan bo'lsa 0 (ushlanmaydi); hodimga alohida stavka (chora) faqat o'shaniki
++   15) MES cheklari oldindan: faqat chek chiqmagan nusxalar, SANASIZ (stanok kesilgan vaqtni o'zi yozadi);
++       stanok cheki MES maketida
++
++Yurgizish (lokal SINOV bazasi, prod EMAS — skript jadvallarni TRUNCATE qiladi):
++    cd backend && POSTGRES_SERVER=localhost POSTGRES_DB=mebelix_kdt_test UPLOAD_DIR=/tmp/kdt_uploads \\
++      uv run python ../scripts/oracles/kdt_ish_oracle.py
++"""
++
++import asyncio
++import base64
++import hashlib
++import io
++import json
++import uuid
++from datetime import date, datetime, timedelta
++from decimal import Decimal
++from pathlib import Path
++from typing import Any
++from uuid import uuid4
++
++from fastapi import HTTPException
++from PIL import Image
++from sqlalchemy import func, select, text
++from starlette.requests import Request
++
++from app.core.config import TASHKENT_TZ, upload_root
++from app.core.db import local_session
++from app.core.utils import queue
++from app.models import (
++    AndonEvent,
++    BridgeAgent,
++    Client,
++    Employee,
++    Machine,
++    MachineSawStat,
++    Order,
++    OrderFile,
++    Part,
++    PartInstance,
++    PartRoute,
++    Post,
++    Product,
++    Scan,
++    User,
++    WasteItem,
++    WorkSession,
++)
++from app.models.enums import FileKind, OrderPriority, OrderStatus, PostCode, PostUnit, UserRole
++from app.modules.buxgalteriya.models import BuxQoida
++from app.modules.integratsiya.models import KroyLoyiha
++from app.modules.kassa import services as kassa
++from app.modules.kdt_ish import service as s
++from app.modules.kdt_ish.chek import ChekData, render_chek_png
++from app.modules.kdt_ish.models import KdtHaqsizSkan, KdtIshYozuv, KdtZanjir, MessizIsh, MessizStavka
++from app.modules.kdt_ish.routes import (
++    KdtIshPush,
++    MessizTolovIn,
++    bridge_kdt_cheklar_oldindan,
++    bridge_kdt_ish,
++    bridge_kdt_ish_fayl,
++    bridge_kdt_ishlar,
++    kdt_chek_chiqar,
++    kdt_cheklar,
++    messiz_hodimlar,
++    messiz_tolov,
++)
++from app.modules.ombor.models.bolak import KUTISH, OMBOR, OmborBolak, OmborBolakYorliq
++from app.modules.tannarx import services as tannarx
++from app.modules.tannarx.models import IshStavka
++from app.services.labels import SANA_JOYI, load_label_data, render_label_png
++from app.services.scanning import active_session, record_scan_at
++from app.tasks import print_queue_key
++
++FIXTURE = Path(__file__).parent / "fixtures" / "kdt_ish" / "stend_jurnal.jsonl"
++#: 13) da chizilgan KDT cheki — ko'z bilan tekshirish uchun (`UPLOAD_DIR` ichida, repo'ga tushmaydi)
++CHEK_PNG = upload_root() / "kdt_chek_namuna.png"
++TOKEN = "kdt-sinov-token"
++AUTH = f"Bearer {TOKEN}"
++natija: list[tuple[str, object, object]] = []
++
++
++def tekshir(nom: str, olingan: object, kutilgan: object) -> None:
++    natija.append((nom, olingan, kutilgan))
++
++
++def _so_rov() -> Request:
++    return Request({"type": "http", "method": "POST", "path": "/", "headers": [], "client": ("127.0.0.1", 0)})
++
++
++class SoxtaNavbat:
++    """arq/Redis o'rniga: chop etish topshiriqlari shu yerda qoladi (worker yo'q)."""
++
++    def __init__(self) -> None:
++        self.lpush_lar: list[tuple[str, str]] = []
++        self.vazifalar: list[tuple[str, tuple[Any, ...]]] = []
++
++    async def lpush(self, kalit: str, qiymat: str) -> int:
++        self.lpush_lar.append((kalit, qiymat))
++        return len(self.lpush_lar)
++
++    async def enqueue_job(self, fn: str, *args: Any, **_kw: Any) -> None:
++        self.vazifalar.append((fn, args))
++
++
++class Jurnal:
++    """Plagin `Hisob.Yoz` ning Python nusxasi — fixture zanjirini davom ettiradi."""
++
++    def __init__(self, qatorlar: list[dict[str, Any]]) -> None:
++        oxirgi = json.loads(qatorlar[-1]["m"])
++        self.seq, self.h = int(oxirgi["seq"]), qatorlar[-1]["h"]
++
++    def yoz(self, tur: str, mes: bool, arrachi: int | None, lokal_chek: bool = False, **m: Any) -> dict[str, str]:
++        """`lokal_chek` — plagin chekni o'zi chiqardi, QR'da MES nusxasi yo'q: `MXKDT:<yozuv id>`."""
++        self.seq += 1
++        yid = uuid.uuid4().hex
++        if lokal_chek:
++            m["chek"] = s.CHEK_PREFIKS + yid
++        y = {
++            "id": yid,
++            "seq": self.seq,
++            "vaqt": datetime.now(TASHKENT_TZ).isoformat(timespec="milliseconds"),
++            "tur": tur,
++            "mes": mes,
++            "arrachi_id": arrachi,
++            **m,
++            "oldingi": self.h,
++        }
++        tana = json.dumps(y, ensure_ascii=False, separators=(",", ":"))
++        self.h = hashlib.sha256(f"{y['oldingi']}|{tana}".encode()).hexdigest()[:32]
++        return {"m": tana, "h": self.h}
++
++
++async def main() -> None:  # noqa: C901 — bitta zanjir
++    qatorlar = [json.loads(q) for q in FIXTURE.read_text(encoding="utf-8").splitlines() if q.strip()]
++    async with local_session() as db:
++        for jadval in (
++            "ombor_bolak_yorliq", "ombor_bolak", "kroy_loyiha", "waste_item",
++            "ish_haqi_ushlanma", "messiz_tolov", "kdt_haqsiz_skan", "messiz_ish", "messiz_stavka", "kdt_ish_yozuv",
++            "kdt_zanjir", "machine_saw_stat", "andon_event", "kassa_taqsimot", "kassa_order", "scan", "work_session",
++            "order_file", "part_route", "part_instance", "part", "product", '"order"', "bridge_agent", "machine",
++            "employee", "client", "post", '"user"',
++        ):  # fmt: skip
++            await db.execute(text(f"TRUNCATE {jadval} RESTART IDENTITY CASCADE"))
++        # Buxgalter qoidasi oldingi yurgizishdan qolmasin (boshqa qoidalarga tegilmaydi)
++        await db.execute(text("DELETE FROM bux_qoida WHERE kalit = 'messiz'"))
++        await db.commit()
++
++        arra = Post(code=PostCode.ARRA, name="Arra", order_index=1, unit=PostUnit.M2)
++        db.add(arra)
++        await db.flush()
++        stanok = Machine(name="KDT-1", post_id=arra.id)
++        db.add(stanok)
++        # Plagin jurnalidagi arrachi_id = 7: oldin 6 ta hodim
++        for i in range(6):
++            db.add(Employee(full_name=f"Hodim {i + 1}", badge_id=uuid4().hex, assigned_post_ids=[]))
++        await db.flush()
++        arrachi = Employee(full_name="Sinov Arrachi", badge_id=uuid4().hex, assigned_post_ids=[arra.id])
++        mijoz = Client(full_name="Akmal Soqoq")
++        mijoz2 = Client(full_name="Dilshod")
++        kassir = User(
++            username="kassir1", phone="+998900000031", hashed_password="x", name="Kassir", role=UserRole.KASSIR
++        )
++        moliya = User(
++            username="moliya1", phone="+998900000032", hashed_password="x", name="Moliya", role=UserRole.MOLIYACHI
++        )
++        db.add_all([arrachi, mijoz, mijoz2, kassir, moliya])
++        await db.flush()
++        tekshir("arrachi id (plagin jurnalidagi 7)", arrachi.id, 7)
++        db.add(
++            BridgeAgent(
++                name="KDT-1 plagin", token_hash=hashlib.sha256(TOKEN.encode()).hexdigest(), machine_id=stanok.id
++            )
++        )
++        # MES buyurtmasi B-1 (plagin faylidagi mebelix_order) — 3 detal; 3-si hali kesilmagan
++        b1 = Order(
++            number="B-1", client_id=mijoz.id, status=OrderStatus.PRODUCTION, priority=OrderPriority.MEDIUM,
++            project_name="B-1",
++        )  # fmt: skip
++        b2 = Order(
++            number="B-2", client_id=mijoz2.id, status=OrderStatus.PRODUCTION, priority=OrderPriority.URGENT,
++            project_name="Shkaf", deadline=date.today(),
++        )  # fmt: skip
++        db.add_all([b1, b2])
++        await db.flush()
++        for o in (b1, b2):
++            mahsulot = Product(order_id=o.id, code="01", name="Shkaf", count=1)
++            db.add(mahsulot)
++            await db.flush()
++            for label in (114, 115, 116):
++                p = Part(
++                    order_id=o.id, product_id=mahsulot.id, code=f"01_{label}", name=f"Detal {label}", count=1,
++                    length=700, width=500, thickness=16, label_num=label, material_name="LDSP Oq",
++                )  # fmt: skip
++                db.add(p)
++                await db.flush()
++                db.add(
++                    PartInstance(
++                        order_id=o.id,
++                        part_id=p.id,
++                        instance_no=1,
++                        qr_text=f"{o.number}_01_{label}_1",
++                        pattern_no=1,
++                        cell_index=label,
++                    )  # fmt: skip
++                )
++                db.add(PartRoute(order_id=o.id, part_id=p.id, post_id=arra.id, seq=1, process_code=1, total_required=1))
++        # KDT fayli (MX Kroy paketi: kind=STANOK, guruh=saw)
++        fayl = upload_root() / "projects" / str(b1.id) / "stanok" / "kdt" / "B-1 LDSP.xml"
++        fayl.parent.mkdir(parents=True, exist_ok=True)
++        mazmun = '<?xml version="1.0" encoding="utf-8"?><Root><panel1 mebelix_order="B-1"/></Root>'
++        fayl.write_text(mazmun, encoding="utf-8")
++        sha = hashlib.sha256(mazmun.encode()).hexdigest()
++        db.add(
++            OrderFile(
++                order_id=b1.id,
++                kind=FileKind.STANOK,
++                path=str(fayl.relative_to(upload_root())),
++                filename="B-1 LDSP.xml",
++                size=len(mazmun),
++                meta={"guruh": "saw", "sha256": sha, "format_id": "machine:kdt"},
++            )  # fmt: skip
++        )
++        db.add(
++            OrderFile(
++                order_id=b1.id,
++                kind=FileKind.STANOK,
++                path="projects/x/stanok/tpa/B-1.tpa",
++                filename="B-1.tpa",
++                meta={"guruh": "cnc"},
++            )  # fmt: skip
++        )
++        # Stavkalar (moliya): begona — 10 000 so'm/m², 500/detal, 2 000/list; MES buyurtmasi (`mes_*`) YOZILMAGAN —
++        # egasi: MES siz kesilgan MES detallari uchun ushlanmaydi (stavka yo'q = 0)
++        kecha = date.today() - timedelta(days=30)
++        for turi in ("kirmasdan", "begona"):
++            for birlik, narx in (("m2", 10000), ("detal", 500), ("list", 2000)):
++                db.add(MessizStavka(turi=turi, birlik=birlik, narx=Decimal(narx), amal_boshi=kecha))
++        # Arrachi plaginga kirdi (`/session` natijasi): aktiv asosiy smena
++        db.add(WorkSession(employee_id=arrachi.id, machine_id=stanok.id, post_id=arra.id))
++        await db.commit()
++        arrachi_id, stanok_id, b1_id, moliya_id = arrachi.id, stanok.id, b1.id, moliya.id
++        b2_id = b2.id
++
++    # 1) haqiqiy plagin jurnali
++    async with local_session() as db:
++        r = await bridge_kdt_ish(db, KdtIshPush(yozuvlar=qatorlar), authorization=AUTH)
++    tekshir("1) qabul", r.qabul, 7)
++    tekshir("1) zanjir (C# xeshi Python da)", r.zanjir, "ok")
++    tekshir("1) MES siz kesilgan MES detallari belgilandi", r.belgilandi, 2)
++    async with local_session() as db:
++        tekshir("3) andon_event (holat)", await db.scalar(select(func.count()).select_from(AndonEvent)), 1)
++        q = (await db.execute(select(MessizIsh).where(MessizIsh.turi == "kirmasdan"))).scalar_one()
++        tekshir("4) kirmasdan: egasi", q.employee_id, arrachi_id)
++        tekshir(
++            "4) kirmasdan: MES detali / m²", (q.mes_detal_soni, q.mes_m2, q.mes_list_soni), (2, Decimal("0.485"), 1)
++        )
++        tekshir("4) kirmasdan: summa (mes_* stavkasi yozilmagan = 0)", (q.summa, q.stavkasiz), (Decimal("0.00"), False))
++        tekshir("4) kirmasdan: holat", (await s.holat_xulosa(db, [q.id]))[q.id], "ushlanmaydi")
++        kirmasdan_id = q.id
++        tekshir("5) haqsiz skanlar", await db.scalar(select(func.count()).select_from(KdtHaqsizSkan)), 2)
++        tekshir("5) skanlar", await db.scalar(select(func.count()).select_from(Scan)), 2)
++        bugun = datetime.now(TASHKENT_TZ).date()
++        tekshir("5) ish haqiga kirgan skanlar", len(await tannarx.skan_haqlari(db, bugun, bugun)), 0)
++        natijalar = [
++            y.natija
++            for y in (await db.execute(select(KdtIshYozuv).order_by(KdtIshYozuv.seq))).scalars()
++            if y.natija is not None
++        ]
++        print("   yozuv natijalari:", natijalar)
++
++    # 2) takror
++    async with local_session() as db:
++        r = await bridge_kdt_ish(db, KdtIshPush(yozuvlar=qatorlar), authorization=AUTH)
++    tekshir("2) takror partiya", (r.qabul, r.takror), (0, 7))
++
++    # 3, 6) davomi: begona fayl (MES ga kirib turib) va daqiqalik statistika
++    j = Jurnal(qatorlar)
++    davom = [
++        j.yoz(
++            "list",
++            True,
++            arrachi_id,
++            fayl="Fleshka stol.xml",
++            material="LDSP",
++            uzunlik=2800,
++            eni=2070,
++            buyurtma="",
++            mes_fayl=False,
++        ),
++        j.yoz(
++            "detal",
++            True,
++            arrachi_id,
++            fayl="Fleshka stol.xml",
++            detal_id="A1",
++            uzunlik=1000,
++            eni=500,
++            label=0,
++            buyurtma="",
++            skan=False,
++        ),
++        j.yoz(
++            "stat",
++            True,
++            arrachi_id,
++            asosiy_m=12.5,
++            podrezka_m=12.5,
++            ish_soniya=60,
++            holat="processing",
++            kdt_hisoblagich=112.5,
++        ),
++        {"m": "buzuq", "h": "0" * 32},
++    ]
++    async with local_session() as db:
++        r = await bridge_kdt_ish(db, KdtIshPush(yozuvlar=davom), authorization=AUTH)
++    tekshir("11) buzuq qator", (r.qabul, r.buzuq, r.zanjir), (3, 1, "ok"))
++    async with local_session() as db:
++        b = (await db.execute(select(MessizIsh).where(MessizIsh.turi == "begona"))).scalar_one()
++        tekshir("6) begona: list/detal/m²", (b.list_soni, b.detal_soni, b.m2), (1, 1, Decimal("0.500")))
++        tekshir("6) begona: summa = 2000 + 500 + 0.5×10000", b.summa, Decimal("7500.00"))
++        st = (await db.execute(select(MachineSawStat))).scalar_one()
++        tekshir("3) machine_saw_stat", (st.asosiy_m, st.ish_soniya, st.holat), (Decimal("12.50"), 60, "processing"))
++        m = await db.get(Machine, stanok_id)
++        assert m is not None
++        tekshir("3) tig' hisobi", m.tig_metr, Decimal("12.5"))
++        begona_id = b.id
++
++    # 7) zanjir uzildi: bitta yozuv «o'chirilgan»
++    j.yoz("detal", True, arrachi_id, fayl="x.xml", detal_id="Z", uzunlik=100, eni=100, label=0, buyurtma="", skan=False)
++    uzuk = [j.yoz("list_tugadi", True, arrachi_id, fayl="x.xml")]
++    async with local_session() as db:
++        r = await bridge_kdt_ish(db, KdtIshPush(yozuvlar=uzuk), authorization=AUTH)
++        z = (await db.execute(select(KdtZanjir))).scalar_one()
++    tekshir("7) zanjir uzildi", (r.qabul, r.zanjir, r.uzilishlar), (1, "uzilgan", 1))
++    print("   uzilish sababi:", z.oxirgi_uzilish)
++
++    # 12) buxgalter schyotni tasdiqlamagan: ushlanma yo'q, kassaga to'lov 422, summa hodimning bo'ynida
++    async with local_session() as db:
++        tekshir("12) schyot yo'q", await s.schyot(db), None)
++        tekshir("12) ushlanmaga — bo'sh", await s.ushlanmaga(db, date.today()), ([], []))
++        kassir_u = await db.get(User, moliya_id)
++        assert kassir_u is not None
++        try:
++            await messiz_tolov(db, kassir_u, begona_id, MessizTolovIn(summa=Decimal(1000), hisob="karta"), _so_rov())
++            tekshir("12) kassaga to'lov rad etildi", "qabul qilindi", 422)
++        except HTTPException as e:
++            tekshir("12) kassaga to'lov rad etildi", e.status_code, 422)
++        hq = await messiz_hodimlar(db, kassir_u)
++        tekshir("12) hodimlar: schyot", hq.schyot, None)
++        tekshir(
++            "12) hodim qarzi (ishlar, kirmasdan, begona, mes_detal, detal, summa, qoldiq)",
++            [(h.employee_id, h.ishlar, h.kirmasdan, h.begona, h.mes_detal, h.detal, h.summa, h.qoldiq)
++             for h in hq.hodimlar],
++            [(arrachi_id, 2, 1, 1, 2, 1, Decimal("7500.00"), Decimal("7500.00"))],
++        )  # fmt: skip
++        db.add(BuxQoida(kalit="messiz", schyot="9390"))
++        await db.commit()
++        tekshir("12) buxgalter tasdiqladi", await s.schyot(db), "9390")
++
++    # 8) kassa: qisman to'lov va storno
++    async with local_session() as db:
++        nat = await kassa.kirim(
++            db, maqsad="messiz", tolovlar=[kassa.Tolov(hisob_kod="karta", summa=Decimal(2500))], user_id=None,
++            kontragent="Sinov Arrachi", izoh=f"MES siz ish #{begona_id}",
++        )  # fmt: skip
++        from app.modules.kdt_ish.models import MessizTolov
++
++        db.add(MessizTolov(kassa_order_id=nat.orderlar[0].id, messiz_ish_id=begona_id))
++        await db.commit()
++        tekshir("8) to'langan", (await s.tolangan(db, [begona_id]))[begona_id], Decimal("2500.00"))
++        ush, xato = await s.ushlanmaga(db, date.today())
++        tekshir("9) ushlanma (qoldiq)", [(u.employee_id, u.summa) for u in ush], [(arrachi_id, Decimal("5000.00"))])
++        tekshir("9) xato yo'q", xato, [])
++        sid = nat.orderlar[0].id
++        await kassa.storno(db, sid, moliya_id, "sinov")
++        await db.commit()
++        tekshir("8) storno'dan keyin to'langan", (await s.tolangan(db, [begona_id])).get(begona_id), Decimal("0.00"))
++        tekshir("8) holat", (await s.holat_xulosa(db, [begona_id]))[begona_id], "ochiq")
++        from app.modules.buxgalteriya import services as bux
++
++        kirim_maqsad = [(m.debet, m.kredit) for m in await bux.maqsadlar(db) if "MES siz ish" in m.izoh]
++        tekshir("12) kassa kirimi «messiz» schyotiga (K 9390)", all(k == "9390" for _d, k in kirim_maqsad), True)
++
++    # 10) ishlar navbati va fayl
++    async with local_session() as db:
++        nav = await bridge_kdt_ishlar(db, authorization=AUTH)
++    tekshir("10) navbat tartibi (SHOSHILINCH birinchi)", [(i.navbat, i.raqam, i.mijoz) for i in nav.ishlar],
++            [(1, "B-2", "Dilshod"), (2, "B-1", "Akmal Soqoq")])  # fmt: skip
++    i1 = next(i for i in nav.ishlar if i.raqam == "B-1")
++    tekshir("10) B-1 fayllari (faqat arra)", [(f.nom, f.material, f.sha256 == sha) for f in i1.fayllar],
++            [("B-1 LDSP.xml", "LDSP", True)])  # fmt: skip
++    tekshir("10) B-1 bajarildi/jami", (i1.bajarildi, i1.jami), (2, 3))
++    tekshir("10) B-2 bugun_muddat", next(i for i in nav.ishlar if i.raqam == "B-2").bugun_muddat, True)
++    async with local_session() as db:
++        fr = await bridge_kdt_ish_fayl(db, b1_id, i1.fayllar[0].id, authorization=AUTH)
++    tekshir("10) fayl yuklandi", Path(str(fr.path)).read_text(encoding="utf-8"), mazmun)
++
++    # 9) vedomost: kechagi davr — oddiy (pullik) skan + MES siz ish ushlanmasi; tasdiqlangach qotadi
++    async with local_session() as db:
++        kecha = datetime.now(TASHKENT_TZ).date() - timedelta(days=1)
++        stanok = await db.get(Machine, stanok_id)
++        arra = await db.get(Post, stanok.post_id) if stanok else None
++        assert stanok is not None and arra is not None
++        db.add(IshStavka(post_id=arra.id, narx=Decimal(3000), amal_boshi=kecha - timedelta(days=30)))
++        smena = await active_session(db, stanok)
++        out = await record_scan_at(
++            db, machine=stanok, post=arra, session=smena, qr_text="B-2_01_114_1", client_event_id=uuid4().hex
++        )
++        out.scan.created_at = datetime.combine(kecha, datetime.min.time(), TASHKENT_TZ) + timedelta(hours=12)
++        b = await db.get(MessizIsh, begona_id)
++        assert b is not None
++        b.kun = kecha
++        await db.commit()
++        v = await tannarx.vedomost_yarat(db, kecha, kecha, None)
++        await db.commit()
++        ush = await tannarx.vedomost_ushlanmalari(db, v.id)
++        tekshir("9) vedomost ushlanmasi", [(u.employee_id, u.messiz_ish_id, u.summa) for u in ush],
++                [(arrachi_id, begona_id, Decimal("7500.00"))])  # fmt: skip
++        tekshir("9) vedomost qatori (pullik skan, haqsiz emas)", v.skanlar, 1)
++        v = await tannarx.vedomost_tasdiq(db, v.id, moliya_id)
++        await db.commit()
++        tekshir("9) tasdiqlandi", v.holat, "tasdiqlangan")
++        tekshir("9) MES siz ish holati", (await s.holat_xulosa(db, [begona_id]))[begona_id], "ushlandi")
++        from app.modules.tannarx.service import ushlanmalar
++
++        tekshir("9) buxgalteriyaga ushlanma (D 6710 — K 9390)", [h.summa for h in await ushlanmalar(db)],
++                [Decimal("7500.00")])  # fmt: skip
++        ush2, _x = await s.ushlanmaga(db, kecha)
++        tekshir("9) qayta ushlanmaydi", ush2, [])
++
++    # 13) chek: har kesilgan detalga chek (egasi: MES ishi ham, tizimsiz ham) — QR saqlanadi, qidiriladi, qayta chiqadi
++    cheklar = [
++        # MES o'chiq: MES buyurtmasi detali — plagin keshidagi nusxa QR'i bilan chek chiqardi
++        j.yoz("detal", False, None, fayl="B-1 LDSP.xml", detal_id="116", uzunlik=700, eni=500, material="LDSP Oq",
++              qalinlik=16, label=116, buyurtma="B-1", skan=False, chek="B-1_01_116_1"),
++        # MES o'chiq, keshda yo'q — plagin o'z cheki (MXKDT:<id>)
++        j.yoz("detal", False, None, lokal_chek=True, fayl="B-2 LDSP.xml", detal_id="115", uzunlik=700, eni=500,
++              material="LDSP Oq", qalinlik=16, label=115, buyurtma="B-2", skan=False),
++        # MES yoqiq, begona fayl — plagin o'z cheki
++        j.yoz("detal", True, arrachi_id, lokal_chek=True, fayl="Fleshka stol.xml", detal_id="A2", uzunlik=600,
++              eni=400, material="LDSP", qalinlik=16, label=0, buyurtma="", skan=False),
++    ]  # fmt: skip
++    a2_chek = json.loads(cheklar[2]["m"])["chek"]
++    async with local_session() as db:
++        r = await bridge_kdt_ish(db, KdtIshPush(yozuvlar=cheklar), authorization=AUTH)
++    tekshir("13) qabul / belgilandi", (r.qabul, r.belgilandi), (3, 2))
++    async with local_session() as db:
++        yoz = {
++            y.malumot.get("detal_id"): y
++            for y in (await db.execute(select(KdtIshYozuv).where(KdtIshYozuv.chek.is_not(None)))).scalars()
++        }
++        tekshir("13) chek saqlandi", {k: v.chek for k, v in yoz.items()},
++                {"116": "B-1_01_116_1", "115": json.loads(cheklar[1]["m"])["chek"], "A2": a2_chek})  # fmt: skip
++        n116 = (await db.execute(select(PartInstance).where(PartInstance.qr_text == "B-1_01_116_1"))).scalar_one()
++        skan116 = await db.scalar(select(func.count()).select_from(Scan).where(Scan.instance_id == n116.id))
++        tekshir("13) AYNAN chekdagi nusxa kesildi, MES qayta chiqarmaydi", (skan116, n116.label_printed_at is not None),
++                (1, True))  # fmt: skip
++        tekshir("13) natija: chek stanokda", "chek stanokda chiqqan" in (yoz["116"].natija or ""), True)
++        tekshir("13) natija: MES chekini chiqaring", "MES chekini chiqarib" in (yoz["115"].natija or ""), True)
++        foyd = await db.get(User, moliya_id)
++        assert foyd is not None
++        topildi = await kdt_cheklar(db, foyd, q=a2_chek)
++        tekshir("13) qidirish: QR (skaner)", [(c.detal_id, c.chek_turi) for c in topildi], [("A2", "kdt")])
++        topildi = await kdt_cheklar(db, foyd, q=f"№ {yoz['A2'].seq}")
++        tekshir("13) qidirish: № raqami", [c.detal_id for c in topildi], ["A2"])
++        topildi = await kdt_cheklar(db, foyd, q="B-1_01_116_1")
++        tekshir("13) qidirish: MES QR", [(c.detal_id, c.chek_turi) for c in topildi], [("116", "mes")])
++        topildi = await kdt_cheklar(db, foyd, q="fleshka")
++        tekshir("13) qidirish: fayl nomi (A1 cheksiz, A2)", sorted((c.detal_id, c.chek_turi) for c in topildi),
++                [("A1", "yoq"), ("A2", "kdt")])  # fmt: skip
++        agent_id = await db.scalar(select(BridgeAgent.id))
++        nav = SoxtaNavbat()
++        queue.pool = nav  # type: ignore[assignment]
++        try:
++            ch = await kdt_chek_chiqar(db, foyd, yoz["A2"].id, _so_rov())
++            tekshir("13) KDT cheki qayta chiqdi", (ch.chek, ch.turi, ch.printer), (a2_chek, "kdt", "KDT-1 plagin"))
++            kalit, job = nav.lpush_lar[0]
++            tekshir("13) o'sha stanok printeri navbati", kalit, print_queue_key(agent_id or 0))
++            png = base64.b64decode(json.loads(job)["png"])
++            rasm = Image.open(io.BytesIO(png))
++            tekshir("13) chek PNG 80×60 mm (640×480, 1-bit)", (rasm.size, rasm.mode), ((640, 480), "1"))
++            CHEK_PNG.parent.mkdir(parents=True, exist_ok=True)
++            CHEK_PNG.write_bytes(png)
++            ch = await kdt_chek_chiqar(db, foyd, yoz["116"].id, _so_rov())
++            tekshir("13) MES nusxasi — rasmiy MES yorlig'i", (ch.turi, nav.vazifalar),
++                    ("mes", [("print_label", (n116.id, agent_id))]))  # fmt: skip
++            agent = await db.get(BridgeAgent, agent_id)
++            assert agent is not None
++            agent.can_print = False
++            await db.commit()
++            try:
++                await kdt_chek_chiqar(db, foyd, yoz["A2"].id, _so_rov())
++                tekshir("13) printer agenti yo'q — 422", "chiqdi", 422)
++            except HTTPException as e:
++                tekshir("13) printer agenti yo'q — 422", e.status_code, 422)
++            agent.can_print = True
++            await db.commit()
++        finally:
++            queue.pool = None
++
++    # 14) stavka: mes_* yozilmagan = 0; hodimga alohida stavka (qayta-qayta MES ga kirmaganga chora)
++    async with local_session() as db:
++        bugun = date.today()
++        jadval = await s.stavkalar(db)
++        tekshir("14) mes_detal: yozilmagan = 0, oddiy detal = 500",
++                (s.stavka(jadval, "kirmasdan", "mes_detal", bugun), s.stavka(jadval, "kirmasdan", "detal", bugun)),
++                (Decimal(0), Decimal(500)))  # fmt: skip
++        # fixture jurnali (haqiqiy plagin jurnali, xeshli) 2026-12-17 sanali; 9) dagi vedomost kechagi davrni
++        # qotiradi — boshqa kuni yurgizilganda bu qator qotgan davrga tushmasin, u BUGUNGA ko'chiriladi
++        # (sinov sanaga bog'liq emas)
++        q0 = await db.get(MessizIsh, kirmasdan_id)
++        assert q0 is not None
++        q0.kun = bugun
++        await db.commit()
++        await s.stavka_qosh(db, "kirmasdan", "mes_detal", Decimal(1000), bugun, moliya_id, arrachi_id)
++        await db.commit()
++        q = await db.get(MessizIsh, kirmasdan_id)
++        assert q is not None
++        tekshir("14) shaxsiy stavka: arrachi kirmasdan qatori = 2 MES detal × 1000", q.summa, Decimal("2000.00"))
++        jadval = await s.stavkalar(db)
++        tekshir("14) stavka: arrachi / boshqa hodim / arrachi begona m² (umumiy)",
++                (s.stavka(jadval, "kirmasdan", "mes_detal", bugun, arrachi_id),
++                 s.stavka(jadval, "kirmasdan", "mes_detal", bugun, 1),
++                 s.stavka(jadval, "begona", "m2", bugun, arrachi_id)),
++                (Decimal(1000), Decimal(0), Decimal(10000)))  # fmt: skip
++        try:
++            await s.stavka_qosh(db, "kirmasdan", "mes_detal", Decimal(2000), bugun, moliya_id,
++                                arrachi_id)  # fmt: skip
++            tekshir("14) o'sha hodimga o'sha sana — rad", "yozildi", "rad")
++        except s.MessizXato:
++            await db.rollback()
++            tekshir("14) o'sha hodimga o'sha sana — rad", "rad", "rad")
++        await s.stavka_qosh(db, "kirmasdan", "mes_detal", Decimal(300), bugun, moliya_id, 1)
++        await db.commit()
++        q = await db.get(MessizIsh, kirmasdan_id)
++        assert q is not None
++        tekshir("14) boshqa hodimning stavkasi arrachiga tegmaydi", q.summa, Decimal("2000.00"))
++
++    # 15) MES cheklari oldindan (sanasiz) — stanok MES siz ishlasa ham MES detaliga AYNAN MES cheki chiqadi
++    async with local_session() as db:
++        ol = await bridge_kdt_cheklar_oldindan(db, file="B-2 LDSP.xml", order="B-2", authorization=AUTH)
++        kutilgan = list(
++            (
++                await db.execute(
++                    select(PartInstance.qr_text)
++                    .join(Part, Part.id == PartInstance.part_id)
++                    .where(PartInstance.order_id == b2_id, PartInstance.label_printed_at.is_(None))
++                    .order_by(Part.label_num, PartInstance.instance_no)
++                )
++            ).scalars()
++        )
++        tekshir("15) faqat chek chiqmagan nusxalar", [c.qr for c in ol.cheklar], kutilgan)
++        sana = (ol.order_number, ol.sana.x, ol.sana.y, ol.sana.mm)
++        tekshir("15) sana joyi = labels.SANA_JOYI", sana, ("B-2", *SANA_JOYI))
++        if ol.cheklar:
++            rasm = Image.open(io.BytesIO(base64.b64decode(ol.cheklar[0].png)))
++            tekshir("15) PNG 80×60 mm (640×480, 1-bit)", (rasm.size, rasm.mode), ((640, 480), "1"))
++            x, y, _m = SANA_JOYI
++            joy = (int((x - 22) * 8), int(y * 8), int(x * 8) + 2, int((y + 3) * 8))
++            oq = rasm.convert("L").crop(joy).getextrema() == (255, 255)
++            inst = await db.scalar(select(PartInstance.id).where(PartInstance.qr_text == ol.cheklar[0].qr))
++            data = await load_label_data(db, inst or 0)
++            assert data is not None
++            sanali = min(Image.open(io.BytesIO(render_label_png(data))).convert("L").crop(joy).getdata()) < 255
++            tekshir("15) oldindan chek SANASIZ (oddiy MES chekida sana bor)", (oq, sanali), (True, True))
++        try:
++            await bridge_kdt_cheklar_oldindan(db, file="B-2 LDSP.xml", order="B-2", authorization="Bearer yolgon")
++            tekshir("15) begona token — rad", "berildi", "rad")
++        except HTTPException:
++            tekshir("15) begona token — rad", "rad", "rad")
++    # 15) stanok cheki (MXKDT) — MES maketi, MES buyurtmasi detali bo'lsa nomi MES dan; QR o'qiladi (CHEK_PNG)
++    png = render_chek_png(
++        ChekData(
++            qr="MXKDT:9f1c2d3e4b5a69788796a5b4c3d2e1f0", seq=13, vaqt=datetime(2026, 12, 17, 12, 40), stanok="KDT-1",
++            uzunlik=2780, eni=600, material="LDSP Kashmir shagrin", qalinlik=16, fayl="Sarvar oshxona.xml",
++            buyurtma="B-2", label=115, mesniki=True, mes_siz=True, nom="Detal 115", loyiha="Shkaf", soni=2, nusxa_no=1,
++            tekstura=True,
++        )
++    )  # fmt: skip
++    rasm = Image.open(io.BytesIO(png))
++    tekshir("15) stanok cheki MES maketida: 640×480, 1-bit", (rasm.size, rasm.mode), ((640, 480), "1"))
++    CHEK_PNG.write_bytes(png)
++
++    # 16) omborga qoldiq (egasi 2026-12-18): list tugaganda stanokda «QOLDIQ» cheki;
++    #     MES omborida MX bo'lagi `kutish` → `ombor` (chek chiqishi bilan avtomatik)
++    async with local_session() as db:
++        b2o = await db.get(Order, b2_id)
++        assert b2o is not None
++        b2o.cutmap = {"materials": [{"sheets": [{"no": 1, "mx_op": "op1", "mx_index": 2, "mult": 2}]}]}
++        db.add(KroyLoyiha(order_id=b2_id, project_id="P-sinov", number="1345"))
++        umumiy: dict[str, Any] = {
++            "material_nom": "LDSP Oq", "uzunlik": Decimal("1830"), "eni": Decimal("1084"), "qty": 0, "joy": KUTISH,
++            "manba": "mx", "kirim_id": "IN-2026-0001", "mx_loyiha": "P-sinov", "mx_op": "op1", "manba_order_id": b2_id,
++        }  # fmt: skip
++        bolak = OmborBolak(barkod="MX-IN-2026-0001-1", qty_pending=2, jami=2, karta=2, nusxa=2, **umumiy)
++        # boshqa kartadagi xuddi shu o'lchamli bo'lak — stanokdagi qoldiq unga TEGMASLIGI kerak
++        boshqa = OmborBolak(barkod="MX-IN-2026-0001-2", qty_pending=1, jami=1, karta=5, nusxa=1, **umumiy)
++        db.add_all([bolak, boshqa])
++        await db.flush()
++        atx = WasteItem(
++            order_id=b2_id, material_name="LDSP Oq", sheet_no=1, length=1830, width=1084, qr_text="ATX-B-2-1"
++        )
++        db.add(atx)
++        await db.flush()
++        db.add(OmborBolakYorliq(bolak_id=bolak.id, waste_id=atx.id, qr="ATX-B-2-1"))
++        await db.commit()
++        bolak_id, boshqa_id = bolak.id, boshqa.id
++    async with local_session() as db:
++        ol = await bridge_kdt_cheklar_oldindan(db, file="B-2 LDSP.xml", order="B-2", authorization=AUTH)
++    tekshir(
++        "16) oldindan qoldiqlar: ATX yorlig'i + MX kodi (yorlig'i yetmagan dona), labellar — karta detallari",
++        sorted((q.barkod, q.qr, q.uzunlik, q.eni, q.list_no, tuple(q.labellar)) for q in ol.qoldiqlar),
++        sorted(
++            [
++                ("MX-IN-2026-0001-1", "ATX-B-2-1", 1830.0, 1084.0, 1, (114, 115, 116)),
++                ("MX-IN-2026-0001-1", "", 1830.0, 1084.0, 1, (114, 115, 116)),
++                ("MX-IN-2026-0001-2", "", 1830.0, 1084.0, 0, ()),
++            ]
++        ),
++    )
++    umum: dict[str, Any] = {
++        "fayl": "B-2 LDSP.xml", "material": "LDSP Oq", "qalinlik": 16, "remnant_no": "7", "panel": 1, "list_no": 1,
++        "loyiha": "Shkaf",
++    }  # fmt: skip
++    qoldiq = [
++        # MES keshidagi ATX yorlig'i bilan chiqqan chek
++        j.yoz("qoldiq", False, None, buyurtma="B-2", labellar=[114, 115], uzunlik=1830, eni=1084, chek="ATX-B-2-1",
++              qr_manba="ATX", **umum),
++        # MES bilan aloqa bo'lmagan: MXKDT QR, o'lcham burilgan — karta (detal 116) + o'lcham bo'yicha
++        j.yoz("qoldiq", False, None, lokal_chek=True, buyurtma="B-2", labellar=[116], uzunlik=1084, eni=1830,
++              qr_manba="MXKDT", **umum),
++        # shu kartaning hamma donasi omborda — boshqa kartadagi bo'lakka o'tmaydi
++        j.yoz("qoldiq", False, None, lokal_chek=True, buyurtma="B-2", labellar=[114], uzunlik=1830, eni=1084,
++              qr_manba="MXKDT", **umum),
++        # begona fayl (MES buyurtmasi emas)
++        j.yoz("qoldiq", False, None, lokal_chek=True, buyurtma="", labellar=[], uzunlik=900, eni=400, qr_manba="MXKDT",
++              **{**umum, "fayl": "Fleshka.xml"}),
++    ]  # fmt: skip
++    async with local_session() as db:
++        r = await bridge_kdt_ish(db, KdtIshPush(yozuvlar=qoldiq), authorization=AUTH)
++    tekshir("16) qoldiq yozuvlari qabul", (r.qabul, r.zanjir), (4, "ok"))
++    async with local_session() as db:
++        b1q = await db.get(OmborBolak, bolak_id)
++        b2q = await db.get(OmborBolak, boshqa_id)
++        assert b1q is not None and b2q is not None
++        tekshir(
++            "16) bo'lak omborga (2/2), boshqa karta tegilmadi",
++            (b1q.joy, b1q.qty, b1q.qty_pending, b2q.joy, b2q.qty, b2q.qty_pending),
++            (OMBOR, 2, 0, KUTISH, 0, 1),
++        )
++        yozuvlar = list(
++            (
++                await db.execute(select(KdtIshYozuv).where(KdtIshYozuv.tur == "qoldiq").order_by(KdtIshYozuv.seq))
++            ).scalars()
++        )
++        tekshir(
++            "16) natijalar",
++            [y.natija for y in yozuvlar],
++            [
++                "qoldiq: MX-IN-2026-0001-1 omborga (kutishda 1)",
++                "qoldiq: MX-IN-2026-0001-1 omborga (kutishda 0)",
++                "qoldiq: MX-IN-2026-0001-1 allaqachon omborda",
++                "qoldiq: buyurtma topilmadi (fayl MES buyurtmasi emas)",
++            ],
++        )
++        tekshir("16) chek QR saqlandi (qidirish / qayta chiqarish uchun)", yozuvlar[0].chek, "ATX-B-2-1")
++    async with local_session() as db:
++        ol = await bridge_kdt_cheklar_oldindan(db, file="B-2 LDSP.xml", order="B-2", authorization=AUTH)
++    tekshir("16) omborga o'tgandan keyin oldindan ro'yxatda faqat boshqa karta", [q.barkod for q in ol.qoldiqlar],
++            ["MX-IN-2026-0001-2"])  # fmt: skip
++
++    xato = [(n, o, k) for n, o, k in natija if o != k]
++    for n, o, k in natija:
++        print(("  OK  " if o == k else "  XATO") + f" {n}: {o!r}" + ("" if o == k else f" (kutilgan {k!r})"))
++    print(f"\n{len(natija) - len(xato)}/{len(natija)} o'tdi" + (" — XATO BOR" if xato else ""))
++
++
++if __name__ == "__main__":
++    asyncio.run(main())

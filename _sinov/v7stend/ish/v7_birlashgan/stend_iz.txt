@@ -1,0 +1,27 @@
+10:08:35.561 xotiradagi PanelSaw.Base: Location=''
+10:08:35.739 KDT LoadPlugins dan keyin _callback = PanelSaw.Base.ProcessCallbackManager+hU1sRjDWlJ
+10:08:35.847 Yuklovchi natijasi: ULANDI
+10:08:35.847 YAKUN: _callback = Mebelix.KdtQoshimcha.Plagin [Mebelix.KdtQoshimcha, Version=0.2.7.0, Culture=neutral, PublicKeyToken=null]
+10:08:35.849 Jarayondagi PanelSaw.Base / KdtBirlashgan: KdtBirlashgan ''
+10:08:35.849 Plagin sozlamasi (Soz): yuklangan
+10:08:37.361 KDT NotifyStatusChanged(Processing) -> MebeliX plagini Holat = 'Stanok: Processing'
+10:08:37.361 Plagin.Oldingi (KDT obyekti) = PanelSaw.Base.ProcessCallbackManager+hU1sRjDWlJ
+10:08:37.361 (stend: oyna yopilmoqda)
+10:08:37.393 (stend: UI oqimi tugadi)
+10:08:37.399 --- Log\MebeliX\2026-12-18.log
+10:08:37.400     10:08:35.790  MebeliX qo'shimcha 0.2.7 yuklandi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\v7stend\ish\v7_birlashgan\plugin\MebeliX\Mebelix.KdtQoshimcha.dll
+10:08:37.400     10:08:35.817  sawconfig.db LastImportFileName: 0 ta moslik; zaxira ish fayli: yo'q. Xaritada list ko'ringach fayl listdan olinadi.
+10:08:37.400 --- Log\MebeliX\yuklovchi_2026-12-18.log
+10:08:37.400     10:08:35.753  Yuklovchi 0.3.0 boshlandi. Papka: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\v7stend\ish\v7_birlashgan\plugin\MebeliX; jarayon: V7Sinov
+10:08:37.400     10:08:35.755  PanelSaw.Base.ProcessCallbackManager turi bor assemblylar:
+10:08:37.400       KdtBirlashgan, Version=3.0.2.2, Culture=neutral, PublicKeyToken=null Location=''
+10:08:37.401     10:08:35.755  KDT turlari: KdtBirlashgan, Version=3.0.2.2, Culture=neutral, PublicKeyToken=null Location=''
+10:08:37.401       plagin turlari: IProcessCallback ProcessCallbackManager BoardInfo CompleteBoard MachineStatus MiddleBoard ProcessInfo TargetBoard
+10:08:37.401     10:08:35.757  _callback maydoni tur bo'yicha topildi: WClVkSnL3GJHqxpcbpK8
+10:08:37.401     10:08:35.758  AssemblyResolve qo'yildi (faqat «PanelSaw.Base, Culture=uz» so'roviga -> KdtBirlashgan)
+10:08:37.401     10:08:35.779  PCM topildi: OpenForms[SinovKdtOyna].kdtBoshqaruvchi
+10:08:37.401     10:08:35.784  Plagin: Mebelix.KdtQoshimcha, Version=0.2.7.0, Culture=neutral, PublicKeyToken=null; havola: PanelSaw.Base, Version=1.0.0.0, Culture=uz, PublicKeyToken=null
+10:08:37.401     10:08:35.787  AssemblyResolve: «PanelSaw.Base, Version=1.0.0.0, Culture=uz, PublicKeyToken=null» -> KDT xotirasidagi KdtBirlashgan, Version=3.0.2.2, Culture=neutral, PublicKeyToken=null
+10:08:37.401     10:08:35.846  Plagin yaratildi: Mebelix.KdtQoshimcha.Plagin
+10:08:37.401     10:08:35.846  KDT ning _callback idagi obyekt saqlandi va hodisalar avval unga uzatiladi: PanelSaw.Base.ProcessCallbackManager+hU1sRjDWlJ
+10:08:37.401     10:08:35.847  MUVAFFAQIYAT: KDT hodisalari MebeliX plaginiga ulandi (_pluginDir = ?)

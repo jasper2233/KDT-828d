@@ -1,0 +1,9 @@
+SARIQ stendi (2026-12-21): plagin 0.2.8 (Diyor, stanokda 20.12) va 0.2.9 — detal KDT xaritasida sariq bo'lganda skan va chek.
+
+Ishga tushirish: SariqSinov.cs ni scratchpad\qatlam_stend nusxasida (KDT DLL lari: _sinov\kdt_stend) yig'ish:
+  csc -platform:x86 -target:winexe -r:PanelSaw.Base.dll -r:PanelSaw.PanelCut.dll -r:System.Windows.Forms.dll
+      -r:System.Drawing.dll -r:System.Web.Extensions.dll -r:System.Data.dll -r:System.Xml.dll -r:System.Core.dll SariqSinov.cs
+  plugin_mebelix\Mebelix.KdtQoshimcha.dll = bin\vaqt\ dagi nusxa (Culture=uz qayta yozilmagan).
+  SariqSinov.exe A|B|C|D|E — ssenariylar fayl boshida. MES manzili 127.0.0.1:9 — so'rov tashqariga chiqmaydi.
+Natijalar: natija_<versiya>_<ssenariy>.log. Jadval: 11_stanok_paket_v7\PLAGIN_0.2.9.md.
+KdtIl.cs — KDT DLL laridan IL ni faqat o'qib chiqaruvchi (Mono.Cecil): sariq qayerda chizilishini topish uchun.

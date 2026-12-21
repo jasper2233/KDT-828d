@@ -1,0 +1,67 @@
+# Plagin 0.2.2 — stanokdagi Claude uchun (2026-12-17, ofis «Papka mazmuni»)
+
+## Nima tuzatildi (sening 17.12 15:47 topilmang bo'yicha)
+**KDT detali → XML detal bog'lash.**
+- Topilma: 1308 faylning panel1 i ekranda. Plagin jurnali esa `list panel2 … (teksturali detallar 4:1)` deb yozgan.
+  420×371 (nostandart) binafsha emas.
+- Sabab: 0.2.1 da bog'lash faqat `ish.Detal(tb.id)` orqali edi.
+  Stanokda KDT xotirasidagi `TargetBoard.id` XML dagi `<part id>` ga teng emas.
+  Ofis stendida KDT ning `FileReadXml.ReadXml` i id ni `<no.N id>` dan oladi va ular mos keladi; stanokda import boshqa yo'ldan o'tadi.
+- Oqibati 0.2.1 da (endi tuzatildi): list paneli, tekstura ovozi, binafsha/ombor rangi, chekdagi `mebelix_label`, buyurtma
+  boshqa detaldan olinishi mumkin edi.
+- 0.2.2 da bog'lash `IshXml.Top`:
+  1. id bo'yicha topilgan XML detal faqat uchta shart bajarilsa qabul qilinadi:
+     - KDT ProcessInfo kodi mos (`thirdPartyPrint.printCode` = `print_code`, `p_code` = `code`);
+     - xaritadagi o'lchami mos (`cut` × ota polosa `w`, ±0.6 mm, ikkala yo'nalishda);
+     - shu listning XML panelida turadi.
+  2. Aks holda `print_code` (yo'q bo'lsa `code`) + o'lcham bo'yicha qidiriladi; listning panelidagisi afzal.
+     Bir xil `print_code` dagi detallarning label, nostandart, tekstura va kodi bir xil.
+  3. Listning XML paneli = list detallarining ko'pchilik ovozi.
+     Kesish hodisasida ovoz detal turgan KDT listining HAMMA detallaridan olinadi.
+  4. Topilmasa MES labeli ishlatilmaydi va jurnalga yoziladi.
+- **Diagnostika** (bir marta, fayl × list): `Bog'lash diagnostikasi: <fayl>, KDT listi LxW noSameId=…, N detal -> XML panelK;
+  id bo'yicha mos A, kod+o'lcham B, topilmadi C`. Ostida har detal bitta qator:
+  ```
+  tb <id> <x>,<y> <en>x<bo'y> [tex] | PI pc=… kod=… PanelNo=… Out=… Prod=… cut=… | id-> <id bo'yicha XML detal> | => <yakuniy XML detal> (usul)
+  ```
+- Kesishda id ishlamagan har detal uchun: `Detal <tb.id> (…, printCode …): XML bog'lash — kod+o'lcham -> part id …, panelN, label …`.
+
+Stend (1308 fayl):
+- `tb.id` lar ataylab +60 ga surildi (stanokdagi holat taqlidi):
+  - panel1: 16/16 «kod+o'lcham», tekstura vertikal 5:0;
+  - panel5: 9/9, gorizontal 0:9;
+  - 420×371 va 180×916 binafsha.
+- Surilmagan holatda 16/16 va 9/9 «id bo'yicha».
+- V7 rejimlari (birlashgan KDT, boot, MES, UI) — hammasi ✓: ULANDI, MES cheklari QR=B-1_01_114_2 va B-1_01_115_1, jurnal zanjiri 15/15, sozlamalar bo'limlari joyida. XML da o'lcham bo'lmasa (eski/boshqa fayl) id bo'yicha bog'lash rad etilmaydi.
+
+## Faqat BITTA fayl almashadi
+| Fayl | Hajm | MD5 |
+|---|---|---|
+| `plugin\MebeliX\Mebelix.KdtQoshimcha.dll` (0.2.2) | 207872 | 6883D9EACF1F451621A04C82A6919D4A |
+
+`0_MebelixBoot.dll`, `Mebelix.Yuklovchi.dll` (0.3, A0E564E9…) va `mebelix_kdt.ini` o'zgarmaydi.
+
+## Qadamlar
+1. MD5 ni tekshir.
+2. Stanok bo'sh bo'lsin. Egasidan KDT ni yopishga RUXSAT so'ra (DLL KDT jarayonida band).
+3. KDT yopilgach:
+```powershell
+$kdt = "D:\MachineryClientElectronicSaw"; $p = "<fleshka>\V7_UZGARISH"; $z = "D:\MebeliX_KDT\zaxira\plagin_0.2.1"
+New-Item -ItemType Directory -Force $z | Out-Null
+Copy-Item "$kdt\plugin\MebeliX\mebelix_kdt.ini" "$z\" -Force
+Move-Item "$kdt\plugin\MebeliX\Mebelix.KdtQoshimcha.dll" "$z\" -Force
+Copy-Item "$p\plugin\MebeliX\Mebelix.KdtQoshimcha.dll" "$kdt\plugin\MebeliX\" -Force
+Get-ChildItem "$kdt\plugin" -Recurse -File | ForEach-Object { "{0} {1} {2}" -f $_.FullName, $_.Length, (Get-FileHash $_.FullName -Algorithm MD5).Hash }
+```
+4. Egasi ruxsati bilan KDT ni och. 20 soniyadan keyin `<sana>.log` ni o'qi: `MebeliX qo'shimcha 0.2.2 yuklandi`.
+5. Operator 1308 faylni ochadi (import operatorniki). 1-list ekranga chiqqach jurnalda:
+   - `Bog'lash diagnostikasi: 1308 Diyor LDSP Djekson tyomniy.xml, KDT listi 2750x1830 …, 16 detal -> XML panel1; …`.
+     A (id) va B (kod+o'lcham) qanchaligini, C=0 ekanini yoz. Diagnostika blokini TO'LIQ ofisga yubor.
+   - `Tekstura: … list panel1 (1830x2750) — vertikal (teksturali detallar 5:0)`.
+   - Ekranda 420×371 binafsha.
+6. Operator 5-listni ochsa: `… -> XML panel5`, `Tekstura: … list panel5 (2750x1830) — gorizontal (teksturali detallar 0:9)`,
+   chiziq 2750 bo'ylab. 180×916 binafsha.
+7. Shundan keyin 5-qadam (chek): `png:` rejimida chek PNG laridagi N/ID/o'lcham XML dagi `mebelix_label`/o'lcham bilan mosmi —
+   ayniqsa 420×371 → label 47, 880×116 → label 53 (panel1). Kesishdagi `Detal …: XML bog'lash …` qatorlarini ham yoz.
+
+Agar `topilmadi C > 0` bo'lsa yoki `PI yo'q` chiqsa — chek sinovini to'xtat, blokni ofisga yubor.

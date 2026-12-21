@@ -1,0 +1,366 @@
+// MebeliX qo'shimcha — har kesilgan detalga chek (egasining qarori 2026-12-17):
+//   «MES tizimidagi ish kesilsa ham, alohida tizimsiz kesilsa ham chek chiqsin va har birining id si tizimga yozilsin —
+//    muammo bo'lsa detallar bo'yicha tizimda qaytadan chiqarib, cheklarini yopishtirib berishimiz kerak».
+//  * MES yoqiq + MES detali — chekni MES chiqaradi (skan + print_label, MesKlient). Qolgan HAMMA holatda chekni shu yer
+//    chiqaradi: MES siz (arrachi kirmagan) yoki begona fayl (fleshka, Telegram).
+//  * Chekdagi QR (ish jurnalining detal yozuvida `chek`): MES detali bo'lsa — MES nusxasining QR'i (NusxaKesh: MES ochiq
+//    paytda olingan ro'yxatdan, ishlatilmagani), aks holda `MXKDT:<yozuv id>`. MES uni /kdt-cheklar da topadi va qayta chiqaradi.
+//  * Ko'rinish MES serveridagi `kdt_ish/chek.py` bilan bir xil: 80×60 mm, 203 dpi (640×480), Arial, 1-bit.
+//  * Chop etish alohida fon oqimida (KDT hech qachon kutmaydi). Printer: sozlamadagi ChekPrinter yoki tanish yorliq
+//    printeri (godex, xprinter, gprinter, tsc, zebra, argox, postek — MES agenti bilan bir xil ro'yxat). `png:<papka>` —
+//    printer o'rniga PNG fayl (stend sinovi).
+using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
+using System.Drawing.Printing;
+using System.Drawing.Text;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Text;
+using System.Threading;
+
+namespace Mebelix.KdtQoshimcha
+{
+    public class ChekMalumot
+    {
+        public string Qr = "", YozuvId = "", Stanok = "", Material = "", Fayl = "", Buyurtma = "", Arrachi = "";
+        public long Seq;
+        public DateTime Vaqt;
+        public double Uzunlik, Eni, Qalinlik;
+        public int Label;
+        public bool Mesniki, MesSiz;
+    }
+
+    public class Chek
+    {
+        public const string Prefiks = "MXKDT:";
+        static readonly string[] Rusumlar = { "godex", "xprinter", "gprinter", "tsc", "zebra", "argox", "postek" };
+        const int Mm = 8, W = 640, H = 480;
+        static readonly CultureInfo ic = CultureInfo.InvariantCulture;
+
+        readonly Sozlama soz;
+        readonly object qulf = new object();
+        readonly Queue<ChekMalumot> navbat = new Queue<ChekMalumot>();
+        readonly AutoResetEvent signal = new AutoResetEvent(false);
+        DateTime printerXatoLog = DateTime.MinValue;
+        public volatile string OxirgiXato = "";
+        public volatile string Printer = "";
+        public int Chiqdi;
+
+        public Chek(Sozlama s)
+        {
+            soz = s;
+            var t = new Thread(Aylana) { IsBackground = true, Name = "MebeliX-Chek" };
+            t.SetApartmentState(ApartmentState.STA);
+            t.Start();
+        }
+
+        public int NavbatSoni { get { lock (qulf) return navbat.Count; } }
+
+        /// <summary>Chekni navbatga qo'yadi (darhol qaytadi). Hech qachon istisno chiqarmaydi.</summary>
+        public void Chiqar(ChekMalumot d)
+        {
+            if (d == null) return;
+            lock (qulf) navbat.Enqueue(d);
+            signal.Set();
+        }
+
+        void Aylana()
+        {
+            while (true)
+            {
+                signal.WaitOne(5000);
+                while (true)
+                {
+                    ChekMalumot d;
+                    lock (qulf) { if (navbat.Count == 0) break; d = navbat.Dequeue(); }
+                    try { ChiqarHozir(d); }
+                    catch (Exception x) { OxirgiXato = x.Message; Jurnal.Yoz("Chek № " + d.Seq + " chiqmadi: " + x.Message); }
+                }
+            }
+        }
+
+        void ChiqarHozir(ChekMalumot d)
+        {
+            using (var bmp = Chiz(d))
+            {
+                string pr = (soz.ChekPrinter ?? "").Trim();
+                if (pr.StartsWith("png:", StringComparison.OrdinalIgnoreCase))
+                {
+                    string papka = pr.Substring(4);
+                    Directory.CreateDirectory(papka);
+                    string f = Path.Combine(papka, "chek_" + d.Seq + "_" + DateTime.Now.ToString("HHmmssfff") + ".png");
+                    bmp.Save(f, ImageFormat.Png);
+                    File.WriteAllText(f + ".txt", d.Qr, new UTF8Encoding(false));
+                    Printer = "png"; Interlocked.Increment(ref Chiqdi); OxirgiXato = "";
+                    Jurnal.Yoz("Chek № " + d.Seq + " -> " + f);
+                    return;
+                }
+                string nom = PrinterTop(pr);
+                if (nom == null)
+                {
+                    OxirgiXato = pr.Length > 0 ? "Chek printeri topilmadi: " + pr : "Yorliq printeri topilmadi (godex/xprinter/…) — sozlamada ChekPrinter ni yozing";
+                    if ((DateTime.Now - printerXatoLog).TotalMinutes >= 30) { printerXatoLog = DateTime.Now; Jurnal.Yoz(OxirgiXato + ". Printerlar: " + string.Join(", ", Printerlar())); }
+                    return;
+                }
+                Bosib(bmp, nom);
+                Printer = nom; Interlocked.Increment(ref Chiqdi); OxirgiXato = "";
+                Jurnal.Yoz("Chek № " + d.Seq + " chiqdi (" + nom + "): " + d.Qr);
+            }
+        }
+
+        static List<string> Printerlar()
+        {
+            var r = new List<string>();
+            try { foreach (string p in PrinterSettings.InstalledPrinters) r.Add(p); } catch { }
+            return r;
+        }
+
+        static string PrinterTop(string nom)
+        {
+            var hammasi = Printerlar();
+            if (nom.Length > 0) return hammasi.FirstOrDefault(p => string.Equals(p, nom, StringComparison.OrdinalIgnoreCase));
+            return hammasi.FirstOrDefault(p => Rusumlar.Any(k => p.ToLowerInvariant().Contains(k)));
+        }
+
+        /// <summary>MES agenti bilan bir xil yo'l: qog'oz 80×60 mm, rasm chop etiladigan maydonga mos (nisbat saqlanadi).</summary>
+        static void Bosib(Bitmap bmp, string printer)
+        {
+            using (var pd = new PrintDocument())
+            {
+                pd.PrinterSettings.PrinterName = printer;
+                if (!pd.PrinterSettings.IsValid) throw new InvalidOperationException("printer ishlamayapti: " + printer);
+                pd.DocumentName = "MebeliX chek";
+                pd.PrintController = new StandardPrintController();      // «Chop etilmoqda» oynasi chiqmaydi
+                pd.DefaultPageSettings.PaperSize = new PaperSize("MebeliX 80x60", 315, 236);   // 1/100 dyuym
+                pd.DefaultPageSettings.Landscape = false;
+                pd.DefaultPageSettings.Margins = new Margins(0, 0, 0, 0);
+                pd.OriginAtMargins = false;
+                pd.PrintPage += (o, e) =>
+                {
+                    var g = e.Graphics;
+                    g.InterpolationMode = InterpolationMode.NearestNeighbor;
+                    g.PixelOffsetMode = PixelOffsetMode.Half;
+                    var pa = e.PageSettings.PrintableArea;
+                    float k = Math.Min(pa.Width / bmp.Width, pa.Height / bmp.Height);
+                    g.DrawImage(bmp, new RectangleF(0, 0, bmp.Width * k, bmp.Height * k));
+                    e.HasMorePages = false;
+                };
+                pd.Print();
+            }
+        }
+
+        // ------------------------------------------------------------------ chizish (server `kdt_ish/chek.py` bilan bir xil)
+        static Font Shrift(double mm, bool qalin) { return new Font("Arial", (int)(mm * Mm), qalin ? FontStyle.Bold : FontStyle.Regular, GraphicsUnit.Pixel); }
+
+        static float Kenglik(Graphics g, string s, Font f) { return s.Length == 0 ? 0 : g.MeasureString(s, f, PointF.Empty, StringFormat.GenericTypographic).Width; }
+
+        static string Qisqa(Graphics g, string s, Font f, int kenglik)
+        {
+            if (Kenglik(g, s, f) <= kenglik) return s;
+            while (s.Length > 0 && Kenglik(g, s + "…", f) > kenglik) s = s.Substring(0, s.Length - 1);
+            return s + "…";
+        }
+
+        static List<string> Qatorlar(Graphics g, string matn, Font f, int kenglik, int engKop)
+        {
+            var r = new List<string>(); string joriy = "";
+            foreach (var soz in matn.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string sinov = (joriy + " " + soz).Trim();
+                if (Kenglik(g, sinov, f) <= kenglik || joriy.Length == 0) joriy = sinov;
+                else { r.Add(joriy); joriy = soz; }
+            }
+            if (joriy.Length > 0) r.Add(joriy);
+            if (r.Count > engKop) r = r.Take(engKop - 1).Concat(new[] { string.Join(" ", r.Skip(engKop - 1)) }).ToList();
+            return r.Select(q => Qisqa(g, q, f, kenglik)).ToList();
+        }
+
+        public static Bitmap Chiz(ChekMalumot d)
+        {
+            var bmp = new Bitmap(W, H, PixelFormat.Format24bppRgb);
+            bmp.SetResolution(203, 203);
+            using (var g = Graphics.FromImage(bmp))
+            {
+                g.Clear(Color.White);
+                g.TextRenderingHint = TextRenderingHint.SingleBitPerPixelGridFit;   // termoprinter 1-bit: yumshatishsiz
+                g.SmoothingMode = SmoothingMode.None;
+                var sf = StringFormat.GenericTypographic;
+                int chap = 2 * Mm, qrKenglik = 25 * Mm, qrTepa = 9 * Mm;
+                int tor = W - qrKenglik - 3 * Mm - chap - 2 * Mm, keng = W - 2 * chap;
+
+                // QR o'ngda, modullar butun piksel (skanerga keskin)
+                var qr = Qr.Yasa(d.Qr);
+                int modul = Math.Max(1, qrKenglik / qr.Olcham), qw = modul * qr.Olcham;
+                int x0 = W - qw - 3 * Mm;
+                for (int r = 0; r < qr.Olcham; r++)
+                    for (int c = 0; c < qr.Olcham; c++)
+                        if (qr.Qora(r, c)) g.FillRectangle(Brushes.Black, x0 + c * modul, qrTepa + r * modul, modul, modul);
+                int qrPast = qrTepa + qw + Mm;
+                Func<int, int> ken = yy => yy >= qrPast ? keng : tor;
+
+                // Yuqori polosa
+                string belgi = d.MesSiz ? "MES SIZ" : !d.Mesniki ? "BEGONA FAYL" : "KDT";
+                using (var sarlavha = Shrift(3.2, true))
+                {
+                    g.FillRectangle(Brushes.Black, 0, 0, W, 6 * Mm);
+                    float bw = Kenglik(g, belgi, sarlavha);
+                    g.DrawString(belgi, sarlavha, Brushes.White, W - bw - chap, (int)(0.9 * Mm), sf);
+                    g.DrawString(Qisqa(g, "MebeliX · " + d.Stanok, sarlavha, (int)(W - bw - 3 * chap)), sarlavha, Brushes.White, chap, (int)(0.9 * Mm), sf);
+                }
+
+                int y = 8 * Mm;
+                string olcham = d.Uzunlik.ToString("0", ic) + " × " + d.Eni.ToString("0", ic);
+                Font katta = null;
+                foreach (var mm in new[] { 8.5, 7.5, 6.5, 5.5 })
+                {
+                    if (katta != null) katta.Dispose();
+                    katta = Shrift(mm, true);
+                    if (Kenglik(g, olcham, katta) <= tor) break;
+                }
+                g.DrawString(olcham, katta, Brushes.Black, chap, y, sf); katta.Dispose();
+                y += (int)(10.5 * Mm);
+                using (var orta = Shrift(4.0, true))
+                {
+                    string mat = (d.Material ?? "") + (d.Qalinlik > 0 ? " " + d.Qalinlik.ToString("0.##", ic) + " mm" : "");
+                    foreach (var q in Qatorlar(g, mat.Trim().Length > 0 ? mat.Trim() : "—", orta, ken(y + 5 * Mm), 2))
+                    {
+                        g.DrawString(q, orta, Brushes.Black, chap, y, sf);
+                        y += (int)(5.5 * Mm);
+                    }
+                    if (d.Mesniki && !string.IsNullOrEmpty(d.Buyurtma))
+                    {
+                        g.DrawString(Qisqa(g, d.Buyurtma + " · №" + d.Label, orta, ken(y + 5 * Mm)), orta, Brushes.Black, chap, y, sf);
+                        y += (int)(5.5 * Mm);
+                    }
+                }
+                y = Math.Max(y, qrPast) + (int)(0.5 * Mm);
+                using (var kichik = Shrift(3.0, false))
+                    foreach (var matn in new[] { d.Fayl, d.Arrachi })
+                        if (!string.IsNullOrEmpty(matn))
+                        {
+                            g.DrawString(Qisqa(g, matn, kichik, ken(y)), kichik, Brushes.Black, chap, y, sf);
+                            y += (int)(4.2 * Mm);
+                        }
+                using (var pastki = Shrift(3.4, true))
+                    g.DrawString("№ " + d.Seq + " · " + d.Vaqt.ToString("dd.MM.yyyy HH:mm", ic), pastki, Brushes.Black, chap, H - (int)(5.5 * Mm), sf);
+            }
+            return bmp;
+        }
+    }
+
+    /// <summary>MES nusxalari keshi: MES ochiq paytda olingan `kdt-parts` ro'yxati (ish fayli bo'yicha) va stanokda
+    /// ishlatilgan QR'lar. MES o'chiq paytda MES detaliga chek chiqqanda AYNAN MES nusxasining QR'i yoziladi — keyingi
+    /// postlar uni odatdagidek skanlaydi. Bitta QR ikki marta berilmaydi (MES yoqilgandagi skan ham ishlatilganni chetlaydi).</summary>
+    public class NusxaKesh
+    {
+        readonly string papka, ishlatilganFayl;
+        readonly object qulf = new object();
+        readonly Dictionary<string, string> ishlatilgan = new Dictionary<string, string>(StringComparer.Ordinal);   // qr -> sana
+
+        public NusxaKesh(string malumotPapka)
+        {
+            papka = Path.Combine(malumotPapka, "nusxa");
+            ishlatilganFayl = Path.Combine(papka, "ishlatilgan.txt");
+            try
+            {
+                Directory.CreateDirectory(papka);
+                if (File.Exists(ishlatilganFayl))
+                    foreach (var q in File.ReadAllLines(ishlatilganFayl))
+                    {
+                        var j = q.Split('\t');
+                        if (j.Length == 2 && j[1].Length > 0) ishlatilgan[j[1]] = j[0];
+                    }
+            }
+            catch (Exception x) { Jurnal.Yoz("Nusxa keshi o'qilmadi: " + x.Message); }
+        }
+
+        static string Toza(string s)
+        {
+            foreach (var c in Path.GetInvalidFileNameChars()) s = s.Replace(c, '_');
+            return s.Trim().Length == 0 ? "_" : s.Trim();
+        }
+
+        string Fayl(string ishFayli) { return Path.Combine(papka, Toza(Path.GetFileName(ishFayli ?? "")) + ".txt"); }
+
+        /// <summary>MES javobi (`kdt-parts`) — fayl × buyurtma bo'yicha yangilanadi. Qatorlar: buyurtma, print_code, qr, chiqqan.</summary>
+        public void Yoz(string ishFayli, string buyurtma, List<MesDetal> detallar)
+        {
+            if (string.IsNullOrEmpty(ishFayli) || detallar == null) return;
+            try
+            {
+                buyurtma = buyurtma ?? "";
+                lock (qulf)
+                {
+                    string f = Fayl(ishFayli);
+                    var qoldi = File.Exists(f) ? File.ReadAllLines(f).Where(q => !q.StartsWith(buyurtma + "\t", StringComparison.Ordinal)).ToList() : new List<string>();
+                    foreach (var d in detallar)
+                        foreach (var n in d.Nusxalar)
+                            qoldi.Add(buyurtma + "\t" + d.PrintCode + "\t" + n.Qr + "\t" + (n.Chiqqan ? "1" : "0"));
+                    string vaqt = f + ".yangi";
+                    File.WriteAllLines(vaqt, qoldi, new UTF8Encoding(false));
+                    if (File.Exists(f)) File.Delete(f);
+                    File.Move(vaqt, f);
+                }
+            }
+            catch (Exception x) { Jurnal.Yoz("Nusxa keshi yozilmadi: " + x.Message); }
+        }
+
+        /// <summary>MES o'chiq paytda: shu detalning hali chek chiqmagan va stanokda ishlatilmagan nusxasi QR'i (belgilanadi). Yo'q — null.</summary>
+        public string Tanla(string ishFayli, string buyurtma, int printCode)
+        {
+            try
+            {
+                lock (qulf)
+                {
+                    string f = Fayl(ishFayli);
+                    if (!File.Exists(f)) return null;
+                    var qatorlar = File.ReadAllLines(f).Select(q => q.Split('\t')).Where(j => j.Length == 4).ToList();
+                    buyurtma = buyurtma ?? "";
+                    var mos = qatorlar.Where(j => string.Equals(j[0], buyurtma, StringComparison.OrdinalIgnoreCase)).ToList();
+                    if (mos.Count == 0 && buyurtma.Length == 0) mos = qatorlar;
+                    foreach (var j in mos)
+                        if (j[1] == printCode.ToString(CultureInfo.InvariantCulture) && j[3] == "0" && !ishlatilgan.ContainsKey(j[2]))
+                        {
+                            BelgilaQulfda(j[2]);
+                            return j[2];
+                        }
+                }
+            }
+            catch (Exception x) { Jurnal.Yoz("Nusxa keshi: " + x.Message); }
+            return null;
+        }
+
+        public bool Ishlatilgan(string qr) { lock (qulf) return qr != null && ishlatilgan.ContainsKey(qr); }
+
+        public void Belgila(string qr) { if (string.IsNullOrEmpty(qr)) return; try { lock (qulf) BelgilaQulfda(qr); } catch (Exception x) { Jurnal.Yoz("Nusxa keshi: " + x.Message); } }
+
+        void BelgilaQulfda(string qr)
+        {
+            if (ishlatilgan.ContainsKey(qr)) return;
+            string kun = DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            ishlatilgan[qr] = kun;
+            File.AppendAllText(ishlatilganFayl, kun + "\t" + qr + "\r\n", new UTF8Encoding(false));
+        }
+
+        /// <summary>Kuniga bir marta: 1 oydan eski ishlatilgan QR'lar va eski kesh fayllari.</summary>
+        public void Tozala()
+        {
+            try
+            {
+                string chegara = DateTime.Now.AddDays(-Hisob.SaqlashKun).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+                lock (qulf)
+                {
+                    foreach (var k in ishlatilgan.Where(kv => string.CompareOrdinal(kv.Value, chegara) < 0).Select(kv => kv.Key).ToList()) ishlatilgan.Remove(k);
+                    File.WriteAllLines(ishlatilganFayl, ishlatilgan.Select(kv => kv.Value + "\t" + kv.Key), new UTF8Encoding(false));
+                    foreach (var f in Directory.GetFiles(papka, "*.txt"))
+                        if (f != ishlatilganFayl && File.GetLastWriteTime(f) < DateTime.Now.AddDays(-Hisob.SaqlashKun)) File.Delete(f);
+                }
+            }
+            catch (Exception x) { Jurnal.Yoz("Nusxa keshini tozalash: " + x.Message); }
+        }
+    }
+}

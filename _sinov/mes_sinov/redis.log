@@ -1,0 +1,11 @@
+1495:C 16 Dec 2026 12:39:32.090 * oO0OoO0OoO0Oo Redis is starting oO0OoO0OoO0Oo
+1495:C 16 Dec 2026 12:39:32.090 * Redis version=8.10.3, bits=64, commit=00000000, modified=0, pid=1495, just started
+1495:C 16 Dec 2026 12:39:32.090 * Configuration loaded
+1495:M 16 Dec 2026 12:39:32.092 # You requested maxclients of 10000 requiring at least 10032 max file descriptors.
+1495:M 16 Dec 2026 12:39:32.092 # Server can't set maximum open files to 10032 because of OS error: Operation not permitted.
+1495:M 16 Dec 2026 12:39:32.092 # Current maximum open files is 3200. maxclients has been reduced to 3168 to compensate for low ulimit. If you need higher maxclients increase 'ulimit -n'.
+1495:M 16 Dec 2026 12:39:32.092 * monotonic clock: POSIX clock_gettime
+1495:M 16 Dec 2026 12:39:32.093 * Running mode=standalone, port=6390.
+1495:M 16 Dec 2026 12:39:32.097 * Server initialized
+1495:M 16 Dec 2026 12:39:32.097 * Ready to accept connections tcp
+1495:M 16 Dec 2026 12:39:32.097 # WARNING: Redis does not require authentication. Redis will accept connections from any local client.

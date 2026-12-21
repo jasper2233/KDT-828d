@@ -1,0 +1,17 @@
+10:08:40.443  Yuklovchi 0.3.0 boshlandi. Papka: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\v7stend\ish\v7_mes\plugin\MebeliX; jarayon: V7Sinov
+10:08:40.445  PanelSaw.Base.ProcessCallbackManager turi bor assemblylar:
+  PanelSaw.Base, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null Location=''
+
+10:08:40.446  KDT turlari: PanelSaw.Base, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null Location=''
+  plagin turlari: IProcessCallback ProcessCallbackManager BoardInfo CompleteBoard MachineStatus MiddleBoard ProcessInfo TargetBoard
+10:08:40.446  AssemblyResolve qo'yildi (faqat «PanelSaw.Base, Culture=uz» so'roviga -> PanelSaw.Base)
+10:08:40.460  PCM topildi: OpenForms[SinovKdtOyna].kdtBoshqaruvchi
+10:08:40.465  Plagin: Mebelix.KdtQoshimcha, Version=0.2.7.0, Culture=neutral, PublicKeyToken=null; havola: PanelSaw.Base, Version=1.0.0.0, Culture=uz, PublicKeyToken=null
+10:08:40.467  AssemblyResolve: «PanelSaw.Base, Version=1.0.0.0, Culture=uz, PublicKeyToken=null» -> KDT xotirasidagi PanelSaw.Base, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null
+10:08:40.525  Plagin yaratildi: Mebelix.KdtQoshimcha.Plagin
+10:08:40.526  KDT ning _callback idagi obyekt saqlandi va hodisalar avval unga uzatiladi: PanelSaw.Base.ProcessCallbackManager+EmptyCallback
+10:08:40.527  MUVAFFAQIYAT: KDT hodisalari MebeliX plaginiga ulandi (_pluginDir = C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\v7stend\ish\v7_mes\plugin)
+10:09:04.049  XATO: System.Threading.ThreadAbortException: Поток находился в процессе прерывания.
+   в System.Threading.Thread.SleepInternal(Int32 millisecondsTimeout)
+   в System.Threading.Thread.Sleep(Int32 millisecondsTimeout)
+   в Mebelix.Yuklovchi.Kirish.Ishla()

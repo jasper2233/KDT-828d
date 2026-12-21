@@ -1,0 +1,54 @@
+================= v7_mes  (KDT papkasi: LanguageSet.dll, MachineryClient.Common.dll, PanelSaw.Base.dll; plugin\: MebeliX)
+xotiradagi PanelSaw.Base: Location=''
+KDT LoadPlugins dan keyin _callback = PanelSaw.Base.ProcessCallbackManager+EmptyCallback
+Yuklovchi natijasi: ULANDI
+YAKUN: _callback = Mebelix.KdtQoshimcha.Plagin [Mebelix.KdtQoshimcha, Version=0.2.0.0, Culture=neutral, PublicKeyToken=null]
+Jarayondagi PanelSaw.Base nusxalari: ''
+Plagin sozlamasi (Soz): yuklangan
+KDT NotifyStatusChanged(Processing) -> MebeliX plagini Holat = 'Stanok: Processing'
+Plagin.Oldingi (KDT obyekti) = PanelSaw.Base.ProcessCallbackManager+EmptyCallback
+--- MES 1) arrachi MES ga KIRMAGAN, stanok kesadi (list + 2 detal)
+   Mes.Faol=False, ish jurnali navbati=4, chek navbati=0
+   Kirish oynasidagi ogohlantirish: «1 list, 2 detal (shundan MES buyurtmasidan 2), 17.12 09:51 – 17.12 09:51»
+   6 s kutildi (MES ga hech narsa ketmasligi kerak): Mes.Faol=False, ish jurnali navbati=4, chek navbati=0
+--- MES 2) arrachi MES ga kiradi
+   Kirish: True; Mes.Faol=True, ish jurnali navbati=5, chek navbati=0
+   MES ga yuborilgandan keyin: Mes.Faol=True, ish jurnali navbati=0, chek navbati=0
+--- MES 3) MES yoqiq: yana detal P1 kesiladi (skan bo'lishi kerak)
+   Mes.Faol=True, ish jurnali navbati=0, chek navbati=0
+   [1] list mes=False arrachi=-
+   [2] detal mes=False arrachi=- detal=P1 label=114 skan=False
+   [3] detal mes=False arrachi=- detal=P2 label=115 skan=False
+   [4] list_tugadi mes=False arrachi=-
+   [5] mes_kirish mes=True arrachi=7
+   [6] detal mes=True arrachi=7 detal=P1 label=114 skan=True
+   Ish jurnali zanjiri: 6 yozuv, hammasi to'g'ri
+--- Log\MebeliX\2026-12-17.log
+    09:51:03.011  MebeliX qo'shimcha 0.2.0 yuklandi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\v7stend\ish\v7_mes\plugin\MebeliX\Mebelix.KdtQoshimcha.dll
+    09:51:05.322  Detal P1 (label 114): arrachi MES ga kirmagan — skan yo'q, ish jurnaliga yozildi
+    09:51:05.329  Detal P2 (label 115): arrachi MES ga kirmagan — skan yo'q, ish jurnaliga yozildi
+    09:51:13.242  Smena ochildi: arrachi Sinov Arrachi
+    09:51:13.245  MES yoqildi (arrachi Sinov Arrachi) — KDT yopilguncha ishlaydi
+    09:51:18.153  Ish jurnali MES ga yuborildi: 5 yozuv, navbatda 0
+    09:51:18.309  MES: skan OK QR-114-1 + chek
+    09:51:18.323  Ish jurnali MES ga yuborildi: 1 yozuv, navbatda 0
+--- Log\MebeliX\yuklovchi_2026-12-17.log
+    09:51:02.548  Yuklovchi 0.2.0 boshlandi. Papka: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\v7stend\ish\v7_mes\plugin\MebeliX; jarayon: V7Sinov
+    09:51:02.549  PanelSaw.Base nusxalari:
+      PanelSaw.Base: Location=''
+    
+    09:51:02.550  AssemblyResolve qo'yildi (faqat «PanelSaw.Base, Culture=uz» so'roviga)
+    09:51:02.723  PCM topildi: OpenForms[SinovKdtOyna].kdtBoshqaruvchi
+    09:51:02.996  Plagin: Mebelix.KdtQoshimcha, Version=0.2.0.0, Culture=neutral, PublicKeyToken=null; havola: PanelSaw.Base, Version=1.0.0.0, Culture=uz, PublicKeyToken=null
+    09:51:02.998  AssemblyResolve: «PanelSaw.Base, Version=1.0.0.0, Culture=uz, PublicKeyToken=null» -> KDT xotirasidagi PanelSaw.Base
+    09:51:03.091  Plagin yaratildi: Mebelix.KdtQoshimcha.Plagin
+    09:51:03.093  KDT ning _callback idagi obyekt saqlandi va hodisalar avval unga uzatiladi: PanelSaw.Base.ProcessCallbackManager+EmptyCallback
+    09:51:03.094  MUVAFFAQIYAT: KDT hodisalari MebeliX plaginiga ulandi (_pluginDir = C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\v7stend\ish\v7_mes\plugin)
+
+--- Soxta MES qabul qilgan so'rovlar:
+    POST /api/v1/bridge-agents/session  {"username":"arrachi","password":"parol"}
+    POST /api/v1/bridge-agents/andon  {"events":[{"type":"state","session":"kdt2612170951","seq":1,"ts":1797483063,"state":"PROCESSING"}],"current":{"state":"PROCESSING","since":1797483063}}
+    POST /api/v1/bridge-agents/kdt-ish  {"yozuvlar":[{"m":"{\"id\":\"f48a81baa74a47739914fd91ea448384\",\"seq\":1,\"vaqt\":\"2026-12-17T09:51:04.649+05:00\",\"tur\":\"list\",\"mes\":false,\"arrachi_id\":null,\"fayl\":\"B-1 LDSP.xml\",\"fayl_hash\":\"abc123\",\"ish_guid\":\"\",\"list_guid\":\"\",\"list_no\":1,\"material\":\"LDSP Oq\",\"qal…(1810 belgi)
+    GET /api/v1/bridge-agents/kdt-parts?file=B-1%20LDSP.xml&order=B-1
+    POST /api/v1/bridge-agents/scan  {"qr_text":"QR-114-1","client_event_id":"9955e6399724403a838de5b3b927aec2","print_label":true}
+    POST /api/v1/bridge-agents/kdt-ish  {"yozuvlar":[{"m":"{\"id\":\"4d47c122821a4f618811d7beb53e0390\",\"seq\":6,\"vaqt\":\"2026-12-17T09:51:18.294+05:00\",\"tur\":\"detal\",\"mes\":true,\"arrachi_id\":7,\"fayl\":\"B-1 LDSP.xml\",\"detal_id\":\"P1\",\"uzunlik\":700,\"eni\":500,\"tekstura\":0,\"label\":114,\"buyurtma\":\"B-1\",\"skan\":tr…(395 belgi)

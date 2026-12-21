@@ -1,0 +1,5 @@
+seq=15
+xesh=a281b3660a1e34322ac4f234611c1c3f
+yub_kun=2026-12-18
+yub_qator=7
+yub_seq=7

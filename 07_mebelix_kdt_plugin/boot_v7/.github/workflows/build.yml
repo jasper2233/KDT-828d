@@ -1,0 +1,29 @@
+name: Build MebeliX Boot DLL (C++/CLI x86)
+on:
+  push:
+    branches: [build/boot-dll]
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup MSVC x86
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+
+      - name: Build mixed-mode DLL
+        run: |
+          cl /clr /LD /EHa /W3 boot.cpp /Fe0_MebelixBoot.dll
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+          Write-Host "Build OK"
+          Get-Item 0_MebelixBoot.dll | Select-Object Name, Length
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: mebelix-boot-dll
+          path: 0_MebelixBoot.dll
+          retention-days: 30

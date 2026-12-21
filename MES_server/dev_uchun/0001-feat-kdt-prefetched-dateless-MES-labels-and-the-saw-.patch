@@ -1,0 +1,531 @@
+From a9fb381e1419c50f91212b7e476efd0bb1e4cb91 Mon Sep 17 00:00:00 2001
+From: KDT integration <kdt@localhost>
+Date: Sat, 19 Dec 2026 17:26:16 +0500
+Subject: [PATCH 1/3] feat(kdt): prefetched dateless MES labels and the saw
+ label in MES layout
+
+GET /bridge-agents/kdt-cheklar-oldindan returns MES-rendered labels without a date, so the plugin can print the real MES label even when the part is cut without MES; the plugin adds the cutting time at labels.SANA_JOYI. The label re-printed from the server for non-MES parts now uses the same MES layout.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01HtEjZx3muombXQhqWn5JHM
+---
+ backend/app/modules/kdt_ish/chek.py   | 206 +++++++++++++-------------
+ backend/app/modules/kdt_ish/routes.py | 103 ++++++++++++-
+ backend/app/services/labels.py        |   9 +-
+ scripts/oracles/kdt_ish_oracle.py     |  51 +++++++
+ 4 files changed, 262 insertions(+), 107 deletions(-)
+
+diff --git a/backend/app/modules/kdt_ish/chek.py b/backend/app/modules/kdt_ish/chek.py
+index 7ce28eb8..132e6fab 100644
+--- a/backend/app/modules/kdt_ish/chek.py
++++ b/backend/app/modules/kdt_ish/chek.py
+@@ -1,29 +1,31 @@
+-"""MES ga tegishli bo'lmagan (yoki MES siz kesilgan) detal cheki — 80×60 mm, 203 dpi (egasining qarori 2026-12-17).
++"""Stanok cheki — MES cheki maketida (`services/labels.render_label_png`), 80×60 mm, 203 dpi (egasi, 2026-12-17).
+ 
+ Egasi: «MES tizimidagi ish kesilsa ham, tizimsiz kesilsa ham chek chiqsin va har birining id si tizimga yozilsin —
+-muammo bo'lsa detallar bo'yicha tizimdan qaytadan chiqarib, cheklarini yopishtirib berishimiz kerak».
+-
+-Stanokda chekni plagin o'zi chiqaradi (`07_mebelix_kdt_plugin/src/Chek.cs`, MES ga kirilmagan yoki internet yo'q
+-bo'lsa ham). Bu yerda — o'sha chekning MES dagi nusxasi: «Cheklar» sahifasidan qayta chiqarish uchun, stanok printer
+-agentiga PNG bo'lib boradi (`tasks._print_job`, `print_label` bilan bir xil yo'l). Tartib plagin bilan bir xil:
+-chapda o'lcham, material, fayl; o'ngda QR (`chek` maydoni — plagin yozgan QR matni).
++muammo bo'lsa detallar bo'yicha tizimdan qaytadan chiqarib, cheklarini yopishtirib berishimiz kerak». «Bizga o'zimizni
++chek kerak — MES cheki (MX kroyda qanday chiqsa). MES yoqilmasdan ishlansa ham stanokdan MES tizimimiz qabul qiladigan
++chek chiqishi kerak.»
++
++Stanokda MES detali MES siz kesilsa plagin MES ning O'ZI chizgan chekini chiqaradi (`bridge_kdt_cheklar_oldindan` —
++sanasiz PNG oldindan yuklanadi). Bu modul — qolgan holat (begona fayl yoki MES nusxasi topilmagan): o'sha maket,
++QR esa plagin yozgan `chek` (`MXKDT:<yozuv_id>` yoki MES nusxasi). Plagindagi `Chek.cs` `Chiz` bilan bir xil joylashuv:
++logo, N<label>, ID, loyiha, o'lcham, detal nomi, holat qatori («MES SIZ · stanok · № seq»), material, sana; o'ngda QR
++(40;1 mm, 16 mm) va eskiz. MES «Cheklar» sahifasidan qayta chiqarish uchun stanok printer agentiga PNG bo'lib boradi.
+ """
+ 
+-import io
+ from dataclasses import dataclass
+ from datetime import datetime
+ from typing import Any
+ 
+-from PIL import Image
++from PIL import Image, ImageDraw
+ 
+-from app.services.labels import _canvas, _font
++from app.services.labels import SANA_JOYI, _canvas, _font, _n, _paste_logo, _to_1bit_png
+ 
+ 
+ @dataclass
+ class ChekData:
+     #: QR matni: MES nusxasi QR'i yoki `MXKDT:<yozuv_id>`
+     qr: str
+-    #: Jurnal raqami (stanokda o'suvchi) — chekdagi qisqa raqam «№ 12345»
++    #: Jurnal raqami (stanokda o'suvchi) — MES da qidirish uchun «№ 12345»
+     seq: int
+     vaqt: datetime
+     stanok: str
+@@ -39,111 +41,107 @@ class ChekData:
+     #: MES ga kirmasdan kesilgan
+     mes_siz: bool
+     arrachi: str = ""
++    #: MES dan (buyurtma + label bo'yicha topilsa): detal va loyiha nomi, nusxa raqami/soni, tekstura
++    nom: str = ""
++    loyiha: str = ""
++    nusxa_no: int = 0
++    soni: int = 0
++    tekstura: bool = False
+ 
+ 
+-def _qisqa(draw: Any, matn: str, shrift: Any, kenglik: int) -> str:
+-    """Matn `kenglik` pikselga sig'maguncha oxiridan qisqartiriladi («…» bilan)."""
+-    if draw.textlength(matn, font=shrift) <= kenglik:
+-        return matn
+-    while matn and draw.textlength(matn + "…", font=shrift) > kenglik:
+-        matn = matn[:-1]
+-    return matn + "…"
+-
+-
+-def _sigadigan(draw: Any, matn: str, kenglik: int, olchamlar: tuple[float, ...]) -> Any:
+-    """Eng katta sig'adigan qalin shrift (`2800 × 2070` kabi uzun o'lcham QR ustiga chiqmasin)."""
+-    for mm in olchamlar:
+-        shrift = _font(mm, bold=True)
+-        if draw.textlength(matn, font=shrift) <= kenglik:
+-            return shrift
+-    return _font(olchamlar[-1], bold=True)
+-
+-
+-def _qatorlar(draw: Any, matn: str, shrift: Any, kenglik: int, eng_kop: int) -> list[str]:
+-    """So'z bo'yicha `eng_kop` qatorgacha o'raydi; sig'magani oxirgi qatorda «…» bilan qisqaradi."""
+-    qatorlar: list[str] = []
+-    joriy = ""
+-    for soz in matn.split():
+-        sinov = f"{joriy} {soz}".strip()
+-        if draw.textlength(sinov, font=shrift) <= kenglik or not joriy:
+-            joriy = sinov
+-        else:
+-            qatorlar.append(joriy)
+-            joriy = soz
+-    if joriy:
+-        qatorlar.append(joriy)
+-    if len(qatorlar) > eng_kop:
+-        qatorlar = qatorlar[: eng_kop - 1] + [" ".join(qatorlar[eng_kop - 1 :])]
+-    return [_qisqa(draw, q, shrift, kenglik) for q in qatorlar]
+-
+-
+-def render_chek_png(d: ChekData) -> bytes:
+-    """Tartib (plagin `Chek.cs` bilan bir xil): yuqorida qora polosa (stanok, MES SIZ / BEGONA FAYL), chapda katta
+-    o'lcham, material + qalinlik (2 qatorgacha), buyurtma · №label; o'ngda QR; QR ostida fayl, arrachi; pastda
+-    «№ seq · sana» — chekni tizimdan topish uchun."""
++def render_chek_png(d: ChekData) -> bytes:  # noqa: C901 — chiziqli layout kodi (labels.render_label_png kabi)
++    """MES cheki maketi: chap ustun matnlar, o'ngda QR (tepada) va eskiz (uzun tomon vertikal)."""
+     import qrcode
+ 
+     img, draw, mm = _canvas()
+-    w, h = int(img.size[0]), int(img.size[1])
+-    chap = int(2 * mm)
+-    qr_kenglik = int(25 * mm)
+-    qr_tepa = int(9 * mm)
+-    tor = w - qr_kenglik - int(3 * mm) - chap - int(2 * mm)  # QR yonidagi kenglik
+-    keng = w - 2 * chap  # QR ostidagi kenglik
+-
+-    # QR o'ng tomonda; NEAREST — modul chegaralari keskin (yumshatish + dithering QR ni skanerga yaroqsiz qiladi)
++
++    def text(
++        x: float, y: float, t: str, size_mm: float, bold: bool = False, anchor: str = "la", max_mm: float | None = None
++    ) -> None:
++        font = _font(size_mm, bold)
++        if max_mm is not None:
++            while t and draw.textlength(t, font=font) > max_mm * mm:
++                t = t[:-1]
++        if t:
++            draw.text((x * mm, y * mm), t, fill="black", font=font, anchor=anchor)
++
++    if not _paste_logo(img, width_mm=22, xy=(3 * mm, 1 * mm)):
++        text(5, 1, "MEBELIX", 4, bold=True)
++
++    if d.label:
++        text(26, 1.2, f"N{d.label}", 5.0, bold=True)
++        if d.nusxa_no and d.soni > 1:
++            text(26, 6.4, f"{d.nusxa_no}/{d.soni}", 3.0, bold=True)
++    elif d.nusxa_no and d.soni > 1:
++        text(26, 2.5, f"{d.nusxa_no}/{d.soni}", 4.0, bold=True)
++
++    # ID = QR matni — labels.py dagi qoida: sig'guncha kichrayadi, baribir sig'masa BOSHIDAN qisqaradi
++    id_text = d.qr
++    id_size = next(
++        (s for s in (2.7, 2.4, 2.2, 2.0, 1.8, 1.6) if draw.textlength(id_text, font=_font(s)) <= 34 * mm), 1.6
++    )
++    while len(id_text) > 1 and draw.textlength(id_text, font=_font(id_size)) > 34 * mm:
++        id_text = id_text[1:]
++    text(5, 9.5, id_text, id_size)
++
++    fayl_nomi = d.fayl.rsplit(".", 1)[0] if d.fayl.lower().endswith(".xml") else d.fayl
++    text(5, 13.5, d.loyiha or d.buyurtma or fayl_nomi, 3.3, bold=True, max_mm=34)
++    if d.uzunlik and d.eni:
++        text(28, 24, f"{_n(d.uzunlik)} x {_n(d.eni)}", 4.6, bold=True, anchor="ma")
++    text(5, 36.5, d.nom or fayl_nomi, 3.3, bold=True, max_mm=44)
++    if d.arrachi:
++        text(5, 41.5, f"Arrachi: {d.arrachi}", 2.9, max_mm=47)
++    belgi = "MES SIZ" if d.mes_siz else "BEGONA FAYL" if not d.mesniki else "STANOK"
++    text(5, 45.3, f"{belgi} · {d.stanok}" + (f" · № {d.seq}" if d.seq else ""), 2.9, max_mm=47)
++    mat = d.material.strip()
++    if d.qalinlik and _n(d.qalinlik) not in mat:
++        mat = f"{mat} {_n(d.qalinlik)}".strip()
++    text(5, 49, mat, 2.9, bold=True, max_mm=36 if d.tekstura else 50)
++    if d.tekstura:
++        text(42, 49, "TEKSTURA", 2.6, bold=True)
++    sx, sy, smm = SANA_JOYI
++    text(sx, sy, d.vaqt.strftime("%Y.%m.%d %H:%M"), smm, anchor="ra")
++
++    # QR — 16 mm, (40;1) mm; NEAREST, butun piksel modul (skanerga keskin)
+     qr = qrcode.QRCode(border=0, box_size=1, error_correction=qrcode.constants.ERROR_CORRECT_M)
+     qr.add_data(d.qr)
+     qr.make(fit=True)
+     q_img = qr.make_image(fill_color="black", back_color="white").convert("RGB")
+-    modul = max(1, qr_kenglik // q_img.size[0])
+-    q_img = q_img.resize((q_img.size[0] * modul, q_img.size[1] * modul), Image.Resampling.NEAREST)
+-    img.paste(q_img, (w - q_img.size[0] - int(3 * mm), qr_tepa))  # o'ngda ≥3 mm «tinch zona»
+-    qr_past: int = qr_tepa + int(q_img.size[1]) + int(1 * mm)
+-
+-    def kenglik(y: int) -> int:
+-        return keng if y >= qr_past else tor
+-
+-    # Yuqori polosa: kim / qanday kesilgan
+-    belgi = "MES SIZ" if d.mes_siz else "BEGONA FAYL" if not d.mesniki else "KDT"
+-    sarlavha = _font(3.2, bold=True)
+-    draw.rectangle((0, 0, w, int(6 * mm)), fill="black")
+-    bw = draw.textlength(belgi, font=sarlavha)
+-    draw.text((w - bw - chap, int(0.9 * mm)), belgi, font=sarlavha, fill="white")
+-    nom = _qisqa(draw, f"MebeliX · {d.stanok}", sarlavha, int(w - bw - 3 * chap))
+-    draw.text((chap, int(0.9 * mm)), nom, font=sarlavha, fill="white")
+-
+-    y = int(8 * mm)
+-    olcham = f"{d.uzunlik:.0f} × {d.eni:.0f}"
+-    draw.text((chap, y), olcham, font=_sigadigan(draw, olcham, tor, (8.5, 7.5, 6.5, 5.5)), fill="black")
+-    y += int(10.5 * mm)
+-    orta = _font(4.0, bold=True)
+-    mat = d.material + (f" {d.qalinlik:g} mm" if d.qalinlik else "")
+-    for q in _qatorlar(draw, mat or "—", orta, kenglik(y + int(5 * mm)), 2):
+-        draw.text((chap, y), q, font=orta, fill="black")
+-        y += int(5.5 * mm)
+-    if d.mesniki and d.buyurtma:
++    qr_px = 16 * mm
++    modul = max(1, qr_px // int(q_img.size[0]))
++    q_img = q_img.resize((int(q_img.size[0]) * modul, int(q_img.size[1]) * modul), Image.Resampling.NEAREST)
++    img.paste(q_img, (40 * mm + (qr_px - int(q_img.size[0])) // 2, 1 * mm + (qr_px - int(q_img.size[1])) // 2))
++
++    # Eskiz: uzun tomon vertikal; en pastda, uzunlik o'ngda aylantirilgan (labels.py bilan bir xil o'lchamlar)
++    if d.uzunlik and d.eni:
++        uzun, qisqa = max(d.uzunlik, d.eni), min(d.uzunlik, d.eni)
++        off, bt = int(1 * mm), max(2, int(0.6 * mm))
++        area_x, area_y, area_w, area_h = int(58.5 * mm), 3 * mm, 15 * mm, 46 * mm
++        bh = area_h
++        bw = max(5 * mm, int(bh * qisqa / uzun))
++        if bw > area_w:
++            bw = area_w
++            bh = min(area_h, int(bw * uzun / qisqa))
++        bx, by = area_x + (area_w - bw) // 2, area_y
++        draw.rectangle((bx, by, bx + bw, by + bh), outline="black", width=2)
+         draw.text(
+-            (chap, y),
+-            _qisqa(draw, f"{d.buyurtma} · №{d.label}", orta, kenglik(y + int(5 * mm))),
+-            font=orta,
++            (bx + bw // 2, by + bh + off + bt + int(0.6 * mm)),
++            _n(qisqa),
+             fill="black",
++            font=_font(3.2, bold=True),
++            anchor="ma",
+         )
+-        y += int(5.5 * mm)
+-    y = max(y, qr_past) + int(0.5 * mm)
+-    kichik = _font(3.0)
+-    for matn in (d.fayl, d.arrachi):
+-        if matn:
+-            draw.text((chap, y), _qisqa(draw, matn, kichik, kenglik(y)), font=kichik, fill="black")
+-            y += int(4.2 * mm)
+-
+-    # Pastki qator: qisqa raqam va vaqt — telefon/qog'ozda qidirish uchun
+-    pastki = _font(3.4, bold=True)
+-    draw.text((chap, h - int(5.5 * mm)), f"№ {d.seq} · {d.vaqt:%d.%m.%Y %H:%M}", font=pastki, fill="black")
+-
+-    buf = io.BytesIO()
+-    img.convert("1", dither=Image.Dither.NONE).save(buf, format="PNG")
+-    return buf.getvalue()
++        vt, vfont = _n(uzun), _font(3.2, bold=True)
++        vbb = draw.textbbox((0, 0), vt, font=vfont)
++        vimg: Any = Image.new("RGB", (int(vbb[2]) + 2, int(vbb[3]) + 2), "white")
++        vdraw = ImageDraw.Draw(vimg)
++        vdraw.fontmode = "1"
++        vdraw.text((1, 1), vt, fill="black", font=vfont)
++        vimg = vimg.rotate(90, expand=True)
++        vx = min(bx + bw + off + bt + int(0.6 * mm), int(img.width) - int(vimg.width) - 1)
++        img.paste(vimg, (vx, by + (bh - int(vimg.height)) // 2))
++
++    return _to_1bit_png(img)
+ 
+ 
+ __all__ = ["ChekData", "render_chek_png"]
+diff --git a/backend/app/modules/kdt_ish/routes.py b/backend/app/modules/kdt_ish/routes.py
+index 815304ea..2990c7cb 100644
+--- a/backend/app/modules/kdt_ish/routes.py
++++ b/backend/app/modules/kdt_ish/routes.py
+@@ -26,7 +26,19 @@ from app.api.routes.bridge_agents import _arra_machine
+ from app.core.config import TASHKENT_TZ, upload_root
+ from app.core.ws import ws_manager
+ from app.crud import log_action
+-from app.models import BridgeAgent, Client, Employee, Machine, Order, OrderFile, PartInstance, PartRoute, Scan, User
++from app.models import (
++    BridgeAgent,
++    Client,
++    Employee,
++    Machine,
++    Order,
++    OrderFile,
++    Part,
++    PartInstance,
++    PartRoute,
++    Scan,
++    User,
++)
+ from app.models.enums import FileKind, OrderStatus, UserRole
+ from app.models.order import PRIORITY_RANK
+ from app.modules.kassa import service as kassa
+@@ -292,6 +304,79 @@ async def bridge_kdt_ish_fayl(
+     )
+ 
+ 
++# ───────────────────── MES cheklari oldindan (stanok MES siz ishlasa ham MES cheki chiqsin) ─────────────────────
++#: Bir so'rovda ko'pi bilan shuncha chek (bitta render ~10 ms). Plagin qolganini keyingi aylanishda oladi.
++OLDINDAN_CHEK_LIMIT = 300
++
++
++class OldindanChek(BaseModel):
++    qr: str
++    #: `render_label_png` — SANASIZ (`printed_at=None`), base64
++    png: str
++
++
++class OldindanSana(BaseModel):
++    """Sana chekda qayerga yoziladi (`labels.SANA_JOYI`): o'ng-yuqori langar, mm."""
++
++    x: float
++    y: float
++    mm: float
++
++
++class OldindanRead(BaseModel):
++    order_number: str
++    sana: OldindanSana
++    cheklar: list[OldindanChek]
++
++
++@bridge_router.get("/kdt-cheklar-oldindan", response_model=OldindanRead, operation_id="bridge_kdt_cheklar_oldindan")
++async def bridge_kdt_cheklar_oldindan(
++    db: SessionDep, file: str, order: str | None = None, authorization: str = Header(default="")
++) -> OldindanRead:
++    """KDT ish faylining chek chiqmagan nusxalari uchun MES ning O'ZI chizgan cheklar (egasi, 2026-12-17:
++    «MES yoqilmasdan ishlansa ham stanokdan MES tizimimiz qabul qiladigan chek chiqishi kerak»).
++
++    Plagin MES ochiq paytda navbatdagi fayllar uchun oladi va saqlaydi. Keyin arrachi MES ga kirmasdan MES detalini
++    kessa — aynan shu chek chiqadi (QR — o'sha nusxa, kromka/eskiz/teshik — MES dagidek), sanani plagin kesilgan vaqt
++    bilan `sana` joyiga yozadi. Chek chiqqani (`label_printed_at`) bu yerda BELGILANMAYDI — u jurnal kelganda
++    (`service._belgila_bitta`, stanokdagi chek QR'i bo'yicha). Fayl/buyurtma tanlash — `kdt-parts` bilan bir xil.
++    """
++    import base64
++
++    from starlette.concurrency import run_in_threadpool
++
++    from app.api.routes.bridge_agents import bridge_kdt_parts
++    from app.services.labels import SANA_JOYI, load_label_data, render_label_png
++
++    royxat = await bridge_kdt_parts(db, file=file, order=order, authorization=authorization)
++    qrlar = [n.qr_text for p in royxat.parts for n in p.instances if not n.printed][:OLDINDAN_CHEK_LIMIT]
++    idlar: dict[str, int] = {}
++    if qrlar:
++        for qr_text, inst_id in (
++            await db.execute(
++                select(PartInstance.qr_text, PartInstance.id).where(
++                    PartInstance.qr_text.in_(qrlar),
++                    PartInstance.is_deleted == False,  # noqa: E712
++                )
++            )
++        ).all():
++            idlar[qr_text] = inst_id
++    cheklar: list[OldindanChek] = []
++    for qr in qrlar:
++        inst_id = idlar.get(qr)
++        data = await load_label_data(db, inst_id) if inst_id is not None else None
++        if data is None:
++            continue
++        data.printed_at = None
++        png = await run_in_threadpool(render_label_png, data)  # CPU ish — event loop to'smasin
++        cheklar.append(OldindanChek(qr=qr, png=base64.b64encode(png).decode()))
++    return OldindanRead(
++        order_number=royxat.order_number,
++        sana=OldindanSana(x=SANA_JOYI[0], y=SANA_JOYI[1], mm=SANA_JOYI[2]),
++        cheklar=cheklar,
++    )
++
++
+ # ───────────────────────── moliya: MES siz ish ─────────────────────────
+ class MessizRead(BaseModel):
+     model_config = ConfigDict(from_attributes=True)
+@@ -800,6 +885,18 @@ async def kdt_chek_chiqar(db: SessionDep, user: ChekUser, yozuv_id: int, request
+     else:
+         qr = chek or f"{s.CHEK_PREFIKS}{y.yozuv_id}"
+         arrachi = await db.get(Employee, y.arrachi_id) if y.arrachi_id else None
++        # MES buyurtmasi detali bo'lsa — nom, loyiha, tekstura MES dan (chek MES chekiga yaqin chiqsin)
++        detal, loyiha = None, ""
++        buyurtma, label = str(m.get("buyurtma") or "").strip(), s._int(m.get("label")) or 0
++        if buyurtma and label:
++            buy = await db.scalar(select(Order).where(Order.number == buyurtma, Order.is_deleted == False))  # noqa: E712
++            if buy is not None:
++                loyiha = buy.project_name or ""
++                detal = await db.scalar(
++                    select(Part)
++                    .where(Part.order_id == buy.id, Part.label_num == label, Part.is_deleted == False)  # noqa: E712
++                    .limit(1)
++                )
+         png = render_chek_png(
+             ChekData(
+                 qr=qr,
+@@ -816,6 +913,10 @@ async def kdt_chek_chiqar(db: SessionDep, user: ChekUser, yozuv_id: int, request
+                 mesniki=s._mesniki(m),
+                 mes_siz=not y.mes,
+                 arrachi=arrachi.full_name if arrachi else "",
++                nom=detal.name if detal else "",
++                loyiha=loyiha,
++                soni=detal.count if detal else 0,
++                tekstura=bool(detal.txt) if detal else False,
+             )
+         )
+         redis: Any = queue.pool  # ArqRedis; `tasks._enqueue` bilan bir xil LPUSH (redis tiplari Awaitable|int)
+diff --git a/backend/app/services/labels.py b/backend/app/services/labels.py
+index 36da86b7..2983c0b0 100644
+--- a/backend/app/services/labels.py
++++ b/backend/app/services/labels.py
+@@ -33,7 +33,8 @@ class LabelData:
+     edges: dict[str, Any]  # side -> {"mat": ..., "symbol": ...}
+     xnc_summary: dict[str, Any]
+     label_num: int | None
+-    printed_at: datetime
++    #: None — sanasiz chek (KDT stanogi uni oldindan oladi va kesilgan vaqtni o'zi qo'shadi, SANA_JOYI)
++    printed_at: datetime | None
+     # Haqiqiy teshiklar (cutmap'dan): {"l","w","bores":[{x,y,d,thru}],"edge":[{side,pos,d,dp}]}
+     holes: dict[str, Any] | None = None
+     texture: bool = False  # tekstura yo'nalishi qulflangan (uzunlik bo'ylab)
+@@ -142,6 +143,9 @@ _FONT_BOLD = (
+ )
+ 
+ _MM = 8  # piksel/mm — 203 dpi (8 dot/mm), ya'ni 80x60 mm blank = 640x480 px
++#: Detal chekidagi sana joyi (x, y mm, o'ng-yuqori langar; shrift mm). KDT plagini MES chekini oldindan
++#: SANASIZ oladi (`kdt_ish.routes.bridge_kdt_cheklar_oldindan`) va kesilgan vaqtni aynan shu joyga yozadi.
++SANA_JOYI = (52.0, 53.2, 2.5)
+ 
+ 
+ def _teksturasiz(band: list[tuple[int, int]], joylar: tuple[int, ...]) -> list[int]:
+@@ -586,7 +590,8 @@ def render_label_png(d: LabelData) -> bytes:  # noqa: C901 — chiziqli layout k
+     text(5, 49, d.material, 2.9, bold=True, max_mm=36)
+     if d.texture:
+         text(42, 49, "TEKSTURA", 2.6, bold=True)
+-    text(52, 53.2, d.printed_at.strftime("%Y.%m.%d %H:%M"), 2.5, anchor="ra")
++    if d.printed_at is not None:
++        text(SANA_JOYI[0], SANA_JOYI[1], d.printed_at.strftime("%Y.%m.%d %H:%M"), SANA_JOYI[2], anchor="ra")
+ 
+     # ============ O'NG USTUN: QR (tepada) + eskiz ============
+     qr = qrcode.make(d.qr_text, box_size=2, border=0)
+diff --git a/scripts/oracles/kdt_ish_oracle.py b/scripts/oracles/kdt_ish_oracle.py
+index 65168dda..8769ec38 100644
+--- a/scripts/oracles/kdt_ish_oracle.py
++++ b/scripts/oracles/kdt_ish_oracle.py
+@@ -21,6 +21,8 @@ Tekshiriladigan xulq (hammasi HAQIQIY handler va Postgres orqali):
+    13) chek: stanokda chiqqan chek QR'i saqlanadi; MES nusxasi QR'i bo'lsa AYNAN o'sha nusxa «kesildi» bo'ladi;
+        cheklar QR / № / fayl bo'yicha topiladi va printer agentiga qayta chiqariladi (KDT cheki — PNG)
+    14) MES detali stavkasi yozilmagan bo'lsa 0 (ushlanmaydi); hodimga alohida stavka (chora) faqat o'shaniki
++   15) MES cheklari oldindan: faqat chek chiqmagan nusxalar, SANASIZ (stanok kesilgan vaqtni o'zi yozadi);
++       stanok cheki MES maketida
+ 
+ Yurgizish (lokal SINOV bazasi, prod EMAS — skript jadvallarni TRUNCATE qiladi):
+     cd backend && POSTGRES_SERVER=localhost POSTGRES_DB=mebelix_kdt_test UPLOAD_DIR=/tmp/kdt_uploads \\
+@@ -69,10 +71,12 @@ from app.models.enums import FileKind, OrderPriority, OrderStatus, PostCode, Pos
+ from app.modules.buxgalteriya.models import BuxQoida
+ from app.modules.kassa import services as kassa
+ from app.modules.kdt_ish import service as s
++from app.modules.kdt_ish.chek import ChekData, render_chek_png
+ from app.modules.kdt_ish.models import KdtHaqsizSkan, KdtIshYozuv, KdtZanjir, MessizIsh, MessizStavka
+ from app.modules.kdt_ish.routes import (
+     KdtIshPush,
+     MessizTolovIn,
++    bridge_kdt_cheklar_oldindan,
+     bridge_kdt_ish,
+     bridge_kdt_ish_fayl,
+     bridge_kdt_ishlar,
+@@ -83,6 +87,7 @@ from app.modules.kdt_ish.routes import (
+ )
+ from app.modules.tannarx import services as tannarx
+ from app.modules.tannarx.models import IshStavka
++from app.services.labels import SANA_JOYI, load_label_data, render_label_png
+ from app.services.scanning import active_session, record_scan_at
+ from app.tasks import print_queue_key
+ 
+@@ -253,6 +258,7 @@ async def main() -> None:  # noqa: C901 — bitta zanjir
+         db.add(WorkSession(employee_id=arrachi.id, machine_id=stanok.id, post_id=arra.id))
+         await db.commit()
+         arrachi_id, stanok_id, b1_id, moliya_id = arrachi.id, stanok.id, b1.id, moliya.id
++        b2_id = b2.id
+ 
+     # 1) haqiqiy plagin jurnali
+     async with local_session() as db:
+@@ -542,6 +548,51 @@ async def main() -> None:  # noqa: C901 — bitta zanjir
+         assert q is not None
+         tekshir("14) boshqa hodimning stavkasi arrachiga tegmaydi", q.summa, Decimal("2000.00"))
+ 
++    # 15) MES cheklari oldindan (sanasiz) — stanok MES siz ishlasa ham MES detaliga AYNAN MES cheki chiqadi
++    async with local_session() as db:
++        ol = await bridge_kdt_cheklar_oldindan(db, file="B-2 LDSP.xml", order="B-2", authorization=AUTH)
++        kutilgan = list(
++            (
++                await db.execute(
++                    select(PartInstance.qr_text)
++                    .join(Part, Part.id == PartInstance.part_id)
++                    .where(PartInstance.order_id == b2_id, PartInstance.label_printed_at.is_(None))
++                    .order_by(Part.label_num, PartInstance.instance_no)
++                )
++            ).scalars()
++        )
++        tekshir("15) faqat chek chiqmagan nusxalar", [c.qr for c in ol.cheklar], kutilgan)
++        sana = (ol.order_number, ol.sana.x, ol.sana.y, ol.sana.mm)
++        tekshir("15) sana joyi = labels.SANA_JOYI", sana, ("B-2", *SANA_JOYI))
++        if ol.cheklar:
++            rasm = Image.open(io.BytesIO(base64.b64decode(ol.cheklar[0].png)))
++            tekshir("15) PNG 80×60 mm (640×480, 1-bit)", (rasm.size, rasm.mode), ((640, 480), "1"))
++            x, y, _m = SANA_JOYI
++            joy = (int((x - 22) * 8), int(y * 8), int(x * 8) + 2, int((y + 3) * 8))
++            oq = rasm.convert("L").crop(joy).getextrema() == (255, 255)
++            inst = await db.scalar(select(PartInstance.id).where(PartInstance.qr_text == ol.cheklar[0].qr))
++            data = await load_label_data(db, inst or 0)
++            assert data is not None
++            sanali = min(Image.open(io.BytesIO(render_label_png(data))).convert("L").crop(joy).getdata()) < 255
++            tekshir("15) oldindan chek SANASIZ (oddiy MES chekida sana bor)", (oq, sanali), (True, True))
++        try:
++            await bridge_kdt_cheklar_oldindan(db, file="B-2 LDSP.xml", order="B-2", authorization="Bearer yolgon")
++            tekshir("15) begona token — rad", "berildi", "rad")
++        except HTTPException:
++            tekshir("15) begona token — rad", "rad", "rad")
++    # 15) stanok cheki (MXKDT) — MES maketi, MES buyurtmasi detali bo'lsa nomi MES dan; QR o'qiladi (CHEK_PNG)
++    png = render_chek_png(
++        ChekData(
++            qr="MXKDT:9f1c2d3e4b5a69788796a5b4c3d2e1f0", seq=13, vaqt=datetime(2026, 12, 17, 12, 40), stanok="KDT-1",
++            uzunlik=2780, eni=600, material="LDSP Kashmir shagrin", qalinlik=16, fayl="Sarvar oshxona.xml",
++            buyurtma="B-2", label=115, mesniki=True, mes_siz=True, nom="Detal 115", loyiha="Shkaf", soni=2, nusxa_no=1,
++            tekstura=True,
++        )
++    )  # fmt: skip
++    rasm = Image.open(io.BytesIO(png))
++    tekshir("15) stanok cheki MES maketida: 640×480, 1-bit", (rasm.size, rasm.mode), ((640, 480), "1"))
++    CHEK_PNG.write_bytes(png)
++
+     xato = [(n, o, k) for n, o, k in natija if o != k]
+     for n, o, k in natija:
+         print(("  OK  " if o == k else "  XATO") + f" {n}: {o!r}" + ("" if o == k else f" (kutilgan {k!r})"))
+-- 
+2.55.0.windows.3
+

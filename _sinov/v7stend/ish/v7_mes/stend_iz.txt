@@ -1,0 +1,93 @@
+10:08:40.271 xotiradagi PanelSaw.Base: Location=''
+10:08:40.429 KDT LoadPlugins dan keyin _callback = PanelSaw.Base.ProcessCallbackManager+EmptyCallback
+10:08:40.527 Yuklovchi natijasi: ULANDI
+10:08:40.527 YAKUN: _callback = Mebelix.KdtQoshimcha.Plagin [Mebelix.KdtQoshimcha, Version=0.2.7.0, Culture=neutral, PublicKeyToken=null]
+10:08:40.529 Jarayondagi PanelSaw.Base / KdtBirlashgan: PanelSaw.Base ''
+10:08:40.530 Plagin sozlamasi (Soz): yuklangan
+10:08:42.032 KDT NotifyStatusChanged(Processing) -> MebeliX plagini Holat = 'Stanok: Processing'
+10:08:42.033 Plagin.Oldingi (KDT obyekti) = PanelSaw.Base.ProcessCallbackManager+EmptyCallback
+10:08:42.040 --- MES 1) arrachi MES ga KIRMAGAN, stanok kesadi (list + 2 detal)
+10:08:44.178    Mes.Faol=False, ish jurnali navbati=5, chek navbati=0
+10:08:44.204    Kirish oynasidagi ogohlantirish: «1 list, 2 detal (0.49 m²), 18.12 10:08 – 18.12 10:08»
+10:08:50.207    6 s kutildi (MES ga hech narsa ketmasligi kerak): Mes.Faol=False, ish jurnali navbati=5, chek navbati=0
+10:08:50.208 --- MES 2) arrachi MES ga kiradi
+10:08:53.676    Kirish: True; Mes.Faol=True, ish jurnali navbati=6, chek navbati=0
+10:08:54.179    MES ga yuborilgandan keyin: Mes.Faol=True, ish jurnali navbati=0, chek navbati=0
+10:08:54.180 --- MES 3) MES yoqiq: yana detal P1 kesiladi (skan bo'lishi kerak)
+10:08:56.232    Mes.Faol=True, ish jurnali navbati=0, chek navbati=0
+10:08:56.233 --- MES 3b) MES yoqiq: BEGONA fayl (fleshka) detali — chek stanokda (MXKDT), arrachi ismi bilan
+10:08:58.366 --- MES 4b) MES ochiq paytda MES cheklari oldindan olinadi (kdt-cheklar-oldindan, sanasiz PNG)
+10:08:58.372    ChekPnglar(B-1) = 1; PNG: B-1_01_114_2.png, sana.txt
+10:08:58.372    qoldiq keshi B-1 LDSP.xml.qoldiq.txt: B-1 | MX-IN-2026-0009-1 | ATX-B-1-1 | 1830.0 | 1084.5 | LDSP | Sarvar 18-92 oshxona | 2 | 114,115 || B-1 | MX-IN-2026-0009-1 |  | 1830.0 | 1084.5 | LDSP | Sarvar 18-92 oshxona | 2 | 114,115
+10:08:58.372    qoldiq keshi B-7 LDSP Oq.xml.qoldiq.txt: B-1 | MX-IN-2026-0009-1 | ATX-B-1-1 | 1830.0 | 1084.5 | LDSP | Sarvar 18-92 oshxona | 2 | 114,115 || B-1 | MX-IN-2026-0009-1 |  | 1830.0 | 1084.5 | LDSP | Sarvar 18-92 oshxona | 2 | 114,115
+10:08:58.372    qoldiq keshi B-8 MDF.xml.qoldiq.txt: B-1 | MX-IN-2026-0009-1 | ATX-B-1-1 | 1830.0 | 1084.5 | LDSP | Sarvar 18-92 oshxona | 2 | 114,115 || B-1 | MX-IN-2026-0009-1 |  | 1830.0 | 1084.5 | LDSP | Sarvar 18-92 oshxona | 2 | 114,115
+10:08:58.373 --- MES 5) yangi KDT seansi, arrachi KIRMAGAN: B-1 detallari — MES cheki (oldindan olingan) yoki MES maketi + nusxa QR'i (keshdan), tugasa MXKDT
+10:09:03.002    Chiqqan cheklar (C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\v7stend\ish\v7_mes\cheklar):
+10:09:03.004      chek_12_100859089.png  QR=B-1_01_114_2
+10:09:03.005      chek_13_100859094.png  QR=B-1_01_115_1
+10:09:03.005      chek_14_100859799.png  QR=MXKDT:75b64949dc4c419c8c22a424a8fefdf1
+10:09:03.006      chek_3_100842798.png  QR=MXKDT:e7227d0f8f2842b7955a34798a1514e2
+10:09:03.006      chek_4_100842811.png  QR=MXKDT:b189f1140c4b46ad8b7af319989f6218
+10:09:03.006      chek_9_100856958.png  QR=MXKDT:1e0b7bee671142d29dcf0dd011f5f20c
+10:09:03.011    Hisob.Cheklar (qayta chiqarish oynasi): №14 MXKDT:75b64949dc4c419c8c22a424a8fefdf1 MES SIZ  | №13 B-1_01_115_1 MES SIZ  | №12 B-1_01_114_2 MES SIZ  | №9 MXKDT:1e0b7bee671142d29dcf0dd011f5f20c Sinov Arrachi | №4 MXKDT:b189f1140c4b46ad8b7af319989f6218 MES SIZ  | №3 MXKDT:e7227d0f8f2842b7955a34798a1514e2 MES SIZ 
+10:09:03.011    Stanokda ishlatilgan MES nusxalari: B-1_01_114_1, B-1_01_114_2, B-1_01_115_1
+10:09:03.011 --- MES 4) ishlar navbati: kirgach bugungi ishlar va fayllari stanokka yuklanadi
+10:09:04.014    \navbat.json (614 B)
+10:09:04.018    \B-7\B-7 LDSP Oq.xml (132 B)
+10:09:04.019    \B-8\B-8 MDF.xml (11 B)
+10:09:04.021    navbat 1: Akmal Soqoq / B-7 / urgent, fayllar: B-7 LDSP Oq.xml ✓
+10:09:04.022    navbat 2: Dilshod / B-8 / medium, fayllar: B-8 MDF.xml ✓
+10:09:04.025    [1] holat mes=False arrachi=-
+10:09:04.026    [2] list mes=False arrachi=-
+10:09:04.026    [3] detal mes=False arrachi=- detal=P1 label=114 skan=False chek=MXKDT:e7227d0f8f2842b7955a34798a1514e2
+10:09:04.026    [4] detal mes=False arrachi=- detal=P2 label=115 skan=False chek=MXKDT:b189f1140c4b46ad8b7af319989f6218
+10:09:04.026    [5] list_tugadi mes=False arrachi=-
+10:09:04.027    [6] mes_kirish mes=True arrachi=7
+10:09:04.027    [7] detal mes=True arrachi=7 detal=P1 label=114 skan=True
+10:09:04.027    [8] list mes=True arrachi=7
+10:09:04.027    [9] detal mes=True arrachi=7 detal=A1 label=0 skan=False chek=MXKDT:1e0b7bee671142d29dcf0dd011f5f20c
+10:09:04.027    [10] list_tugadi mes=True arrachi=7
+10:09:04.027    [11] list mes=False arrachi=-
+10:09:04.027    [12] detal mes=False arrachi=- detal=P1 label=114 skan=False chek=B-1_01_114_2
+10:09:04.028    [13] detal mes=False arrachi=- detal=P2 label=115 skan=False chek=B-1_01_115_1
+10:09:04.028    [14] detal mes=False arrachi=- detal=P1 label=114 skan=False chek=MXKDT:75b64949dc4c419c8c22a424a8fefdf1
+10:09:04.028    [15] list_tugadi mes=False arrachi=-
+10:09:04.028    Ish jurnali zanjiri: 15 yozuv, hammasi to'g'ri
+10:09:04.028 (stend: oyna yopilmoqda)
+10:09:04.040 (stend: UI oqimi tugadi)
+10:09:04.041 --- Log\MebeliX\2026-12-18.log
+10:09:04.041     10:08:40.471  MebeliX qo'shimcha 0.2.7 yuklandi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\v7stend\ish\v7_mes\plugin\MebeliX\Mebelix.KdtQoshimcha.dll
+10:09:04.041     10:08:40.498  sawconfig.db LastImportFileName: 0 ta moslik; zaxira ish fayli: yo'q. Xaritada list ko'ringach fayl listdan olinadi.
+10:09:04.041     10:08:42.759  Detal P1 (label 114): arrachi MES ga kirmagan — skan yo'q, ish jurnaliga yozildi
+10:09:04.041     10:08:42.762  Detal P2 (label 115): arrachi MES ga kirmagan — skan yo'q, ish jurnaliga yozildi
+10:09:04.041     10:08:42.804  Chek № 3 (maket) -> C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\v7stend\ish\v7_mes\cheklar\chek_3_100842798.png
+10:09:04.042     10:08:42.815  Chek № 4 (maket) -> C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\v7stend\ish\v7_mes\cheklar\chek_4_100842811.png
+10:09:04.042     10:08:53.675  Smena ochildi: arrachi Sinov Arrachi
+10:09:04.042     10:08:53.676  MES yoqildi (arrachi Sinov Arrachi) — KDT yopilguncha ishlaydi
+10:09:04.042     10:08:53.678  Ish jurnali MES ga yuborildi: 6 yozuv, navbatda 0
+10:09:04.042     10:08:53.689  Ishlar navbati: 2 ta fayl yuklab olindi (2 ish)
+10:09:04.042     10:08:53.712  MES cheklari oldindan olindi: B-7 LDSP Oq.xml — 1 ta
+10:09:04.042     10:08:53.721  MES cheklari oldindan olindi: B-8 MDF.xml — 1 ta
+10:09:04.042     10:08:54.188  MES: skan OK B-1_01_114_1 + chek
+10:09:04.043     10:08:54.189  Ish jurnali MES ga yuborildi: 1 yozuv, navbatda 0
+10:09:04.043     10:08:56.949  Detal A1: MES ga tegishli emas — chek stanokda
+10:09:04.043     10:08:56.962  Chek № 9 (maket) -> C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\v7stend\ish\v7_mes\cheklar\chek_9_100856958.png
+10:09:04.043     10:08:59.081  Detal P1 (label 114): arrachi MES ga kirmagan — skan yo'q, ish jurnaliga yozildi
+10:09:04.043     10:08:59.086  Detal P2 (label 115): arrachi MES ga kirmagan — skan yo'q, ish jurnaliga yozildi
+10:09:04.043     10:08:59.092  Chek № 12 (MES cheki) -> C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\v7stend\ish\v7_mes\cheklar\chek_12_100859089.png
+10:09:04.043     10:08:59.097  Chek № 13 (maket) -> C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\v7stend\ish\v7_mes\cheklar\chek_13_100859094.png
+10:09:04.043     10:08:59.794  Detal P1 (label 114): arrachi MES ga kirmagan — skan yo'q, ish jurnaliga yozildi
+10:09:04.043     10:08:59.804  Chek № 14 (maket) -> C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\v7stend\ish\v7_mes\cheklar\chek_14_100859799.png
+10:09:04.044 --- Log\MebeliX\yuklovchi_2026-12-18.log
+10:09:04.044     10:08:40.443  Yuklovchi 0.3.0 boshlandi. Papka: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\v7stend\ish\v7_mes\plugin\MebeliX; jarayon: V7Sinov
+10:09:04.044     10:08:40.445  PanelSaw.Base.ProcessCallbackManager turi bor assemblylar:
+10:09:04.044       PanelSaw.Base, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null Location=''
+10:09:04.045     10:08:40.446  KDT turlari: PanelSaw.Base, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null Location=''
+10:09:04.045       plagin turlari: IProcessCallback ProcessCallbackManager BoardInfo CompleteBoard MachineStatus MiddleBoard ProcessInfo TargetBoard
+10:09:04.045     10:08:40.446  AssemblyResolve qo'yildi (faqat «PanelSaw.Base, Culture=uz» so'roviga -> PanelSaw.Base)
+10:09:04.045     10:08:40.460  PCM topildi: OpenForms[SinovKdtOyna].kdtBoshqaruvchi
+10:09:04.045     10:08:40.465  Plagin: Mebelix.KdtQoshimcha, Version=0.2.7.0, Culture=neutral, PublicKeyToken=null; havola: PanelSaw.Base, Version=1.0.0.0, Culture=uz, PublicKeyToken=null
+10:09:04.045     10:08:40.467  AssemblyResolve: «PanelSaw.Base, Version=1.0.0.0, Culture=uz, PublicKeyToken=null» -> KDT xotirasidagi PanelSaw.Base, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null
+10:09:04.045     10:08:40.525  Plagin yaratildi: Mebelix.KdtQoshimcha.Plagin
+10:09:04.045     10:08:40.526  KDT ning _callback idagi obyekt saqlandi va hodisalar avval unga uzatiladi: PanelSaw.Base.ProcessCallbackManager+EmptyCallback
+10:09:04.045     10:08:40.527  MUVAFFAQIYAT: KDT hodisalari MebeliX plaginiga ulandi (_pluginDir = C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\v7stend\ish\v7_mes\plugin)

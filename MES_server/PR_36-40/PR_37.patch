@@ -1,0 +1,917 @@
+diff --git a/backend/app/api/routes/bridge_agents.py b/backend/app/api/routes/bridge_agents.py
+index 099da6db..8ad8bfe7 100644
+--- a/backend/app/api/routes/bridge_agents.py
++++ b/backend/app/api/routes/bridge_agents.py
+@@ -20,7 +20,7 @@
+ from pathlib import Path
+ from typing import Any
+ 
+-from fastapi import APIRouter, Header, HTTPException, Request
++from fastapi import APIRouter, Depends, Header, HTTPException, Request
+ from fastapi.responses import FileResponse
+ from pydantic import ValidationError
+ from redis.asyncio import Redis as AsyncRedis
+@@ -28,14 +28,16 @@
+ from sqlalchemy.dialects.postgresql import insert as pg_insert
+ 
+ from app.api.deps import AdminUser, SessionDep, client_ip
++from app.api.routes.login import _audit_auth, _terminal_user
+ from app.core.config import settings
+ from app.core.exceptions import DuplicateValueException, NotFoundException
+ from app.core.tenancy import tkey
+-from app.core.utils.rate_limit import rate_limiter
++from app.core.utils.rate_limit import RateLimit, rate_limiter
+ from app.core.ws import ws_manager
+-from app.crud import crud_bridge_agents, crud_machines, log_action
+-from app.models import AndonEvent, BridgeAgent, Machine, Order, Part, PartInstance, Post
+-from app.models.enums import OrderStatus
++from app.crud import crud_bridge_agents, crud_machines, crud_users, log_action
++from app.models import AndonEvent, BridgeAgent, Employee, Machine, Order, Part, PartInstance, Post
++from app.models.enums import EmployeeStatus, OrderStatus, PostCode, SessionRole
++from app.models.user import User
+ from app.schemas.bridge_agents import (
+     AgentRelease,
+     AndonEventIn,
+@@ -44,10 +46,16 @@
+     BridgeAgentCreate,
+     BridgeAgentRead,
+     BridgeAgentUpdate,
++    BridgeCrew,
++    BridgeCrewMember,
++    BridgeHelperAdd,
++    BridgeHelperOption,
+     BridgeLogPush,
+     BridgePairRequest,
+     BridgePairResponse,
+     BridgeScanRequest,
++    BridgeSessionEnd,
++    BridgeSessionStart,
+     KalSet,
+     KdtPart,
+     KdtPartInstance,
+@@ -55,6 +63,7 @@
+ )
+ from app.schemas.common import Message
+ from app.schemas.terminal import ScanResult
++from app.services import arra_tig
+ from app.services.activity import touch_activity
+ from app.services.andon import save_live
+ from app.services.kromka import bind_measurement
+@@ -62,8 +71,13 @@
+ from app.services.scanning import (
+     ScanRejected,
+     active_session,
++    badge_employee,
++    crew_anchor,
++    crew_sessions,
++    end_crew_sessions,
+     finalize_scan,
+     log_rejected_scan,
++    open_badge_session,
+     record_scan_at,
+     scan_error,
+ )
+@@ -902,6 +916,293 @@ async def bridge_kdt_parts(
+     )
+ 
+ 
++# --- KDT plagini: brigada (docs/09 «KDT arrasi: arrachi va yordamchi») ---
++# Stanok PC'dagi plagin agent tokeni (Bearer) bilan ishlaydi — ish markazi `agent.machine_id`.
++# Arrachi O'Z login+paroli (yoki beyjigi) bilan `asosiy` smena ochadi, keyin yordamchilarini
++# ro'yxatdan tanlaydi (ular kirmaydi, paroli yo'q). Skan doim arrachiga (`crew_anchor`).
++# Smena `user_id` — beyjik yo'li bilan bir xil (`login._terminal_user`): monoblok va plagin
++# BITTA brigadani ko'radi; monoblokning TERMINAL hisobi chiqsa (logout) shu brigada ham yopiladi.
++
++#: Parol urinishlari — `/login/access-token` bilan bir xil chegara (kalit marshrut bo'yicha alohida).
++#: Faqat MUVAFFAQIYATSIZ parol hisoblanadi; beyjik xatosi hisoblanmaydi (UUID'ni topib bo'lmaydi,
++#: qurilma esa token bilan allaqachon tanitilgan).
++_KDT_LOGIN_RATE_LIMIT = RateLimit(limit=settings.LOGIN_RATE_LIMIT_ATTEMPTS, period=settings.LOGIN_RATE_LIMIT_PERIOD)
++
++
++async def _agent_machine(db: SessionDep, authorization: str) -> tuple[BridgeAgent, Machine, Post]:
++    """Agent tokeni -> bog'langan ish markazi va posti (`/scan` dagi tekshiruvlar bilan bir xil)."""
++    agent = await _agent_by_token(db, authorization)
++    if agent.machine_id is None:
++        raise HTTPException(
++            status_code=409,
++            detail="Agent ish markaziga bog'lanmagan — admin panelda Printer agentlar bo'limida tanlang.",
++        )
++    machine = await db.get(Machine, agent.machine_id)
++    if machine is None or machine.is_deleted:
++        raise HTTPException(status_code=409, detail="Bog'langan ish markazi topilmadi.")
++    post = await db.get(Post, machine.post_id)
++    if post is None:
++        raise HTTPException(status_code=409, detail="Ish markazining posti topilmadi.")
++    return agent, machine, post
++
++
++async def _crew_read(db: SessionDep, machine: Machine, post: Post) -> BridgeCrew:
++    """Brigada holati. HECH NARSA YOZMAYDI va faollikni yangilamaydi — aks holda plaginning
++    davriy so'rovi harakatsizlik avto-yopishini (`tasks.close_idle_sessions`) o'chirib qo'yardi."""
++    crew = await crew_sessions(db, machine.id)
++    # Avval `asosiy` (langar birinchi), keyin yordamchilar — ikkalasi ham ochilish tartibida
++    crew.sort(key=lambda s: (s.role != SessionRole.ASOSIY, s.id))
++    employees = {
++        e.id: e
++        for e in (await db.execute(select(Employee).where(Employee.id.in_([s.employee_id for s in crew])))).scalars()
++    }
++    members = []
++    for session in crew:
++        employee = employees.get(session.employee_id)
++        members.append(
++            BridgeCrewMember(
++                session_id=session.id,
++                employee_id=session.employee_id,
++                full_name=employee.full_name if employee else "",
++                position=employee.position if employee else None,
++                role=session.role,
++                started_at=session.created_at,
++                lead_session_id=session.lead_session_id,
++            )
++        )
++    tig_blocked = False
++    if post.code == PostCode.ARRA:
++        tig_blocked = bool((await arra_tig.holat(db, machine))["bloklangan"])
++    return BridgeCrew(
++        machine_id=machine.id,
++        machine_name=machine.name,
++        post_code=post.code,
++        members=members,
++        tig_blocked=tig_blocked,
++    )
++
++
++async def _post_employee(db: SessionDep, employee_id: int, post: Post) -> Employee:
++    """Faol, o'chirilmagan va SHU postga biriktirilgan hodim (terminaldagi ism tanlovi bilan bir xil)."""
++    employee = await db.get(Employee, employee_id)
++    if employee is None or employee.is_deleted or employee.status != EmployeeStatus.ACTIVE:
++        raise NotFoundException("Hodim topilmadi yoki nofaol.")
++    if post.id not in (employee.assigned_post_ids or []):
++        raise scan_error("E006", f"{employee.full_name} bu postda ishlay olmaydi ({post.name}).")
++    return employee
++
++
++async def _session_user(db: SessionDep, machine: Machine, post: Post) -> User:
++    """Smena qaysi hisob nomidan yoziladi — beyjik yo'li bilan bir xil (`login._terminal_user`).
++    Hisob yo'qligi — sozlama xatosi (401 emas: agent tokeni to'g'ri, plagin uni token xatosi deb o'ylamasin)."""
++    try:
++        user = await _terminal_user(db, machine, post)
++    except HTTPException as exc:
++        raise HTTPException(status_code=409, detail=exc.detail) from None
++    return user
++
++
++async def _login_employee(db: SessionDep, body: BridgeSessionStart, post: Post, request: Request) -> Employee:
++    """Arrachini login+parol bilan taniydi — `/login/access-token` qoidalari, faqat token BERILMAYDI.
++
++    Rad etish `422 {code:"LOGIN", message}`: 401 plaginda «agent tokeni bekor qilingan» bilan
++    adashardi. Har rad etish audit logga `auth/login_failed` va rate limit hisobiga tushadi."""
++    username, password = body.username or "", body.password or ""
++
++    async def rad(user_id: int | None, audit: str, message: str) -> HTTPException:
++        await _KDT_LOGIN_RATE_LIMIT.hit(request)
++        await _audit_auth(db, request, "login_failed", user_id=user_id, message=f"KDT plagini: {audit}: {username}")
++        return HTTPException(status_code=422, detail={"code": "LOGIN", "message": message})
++
++    user = await crud_users.authenticate(db=db, username_or_phone=username, password=password)
++    if user is None:
++        raise await rad(None, "kirish urinishi rad etildi", "Foydalanuvchi nomi, telefon yoki parol noto'g'ri.")
++    if not user.is_active:
++        raise await rad(user.id, "nofaol hisob", "Foydalanuvchi faol emas")
++    if user.is_system:
++        raise await rad(user.id, "texnik hisob bilan kirish", "Bu texnik hisob — u bilan kirilmaydi.")
++    employee = (
++        await db.execute(
++            select(Employee).where(Employee.user_id == user.id, Employee.is_deleted == False)  # noqa: E712
++        )
++    ).scalar_one_or_none()
++    if employee is None:
++        raise scan_error("E006", "Bu hisob hech bir hodimga bog'lanmagan. Adminga murojaat qiling.")
++    if employee.status != EmployeeStatus.ACTIVE:
++        raise scan_error("E006", "Hodim nofaol. Adminga murojaat qiling.")
++    if post.id not in (employee.assigned_post_ids or []):
++        raise scan_error("E006", f"{employee.full_name} bu postda ishlay olmaydi ({post.name}).")
++    return employee
++
++
++@router.get("/crew", response_model=BridgeCrew, operation_id="bridge_crew")
++async def bridge_crew(db: SessionDep, authorization: str = Header(default="")) -> BridgeCrew:
++    """KDT plagini: shu stanokda kim ishlayapti. Kesishni boshlashdan OLDIN tekshirish uchun —
++    `asosiy` a'zo yo'q yoki `tig_blocked` bo'lsa skan rad etiladi. Faollik hisoblanMAYDI."""
++    _agent, machine, post = await _agent_machine(db, authorization)
++    out = await _crew_read(db, machine, post)
++    await db.commit()  # o'qish tranzaksiyasini yopadi (terminal konteksti bilan bir xil)
++    return out
++
++
++@router.get("/helpers", response_model=list[BridgeHelperOption], operation_id="bridge_crew_helpers")
++async def bridge_crew_helpers(db: SessionDep, authorization: str = Header(default="")) -> list[BridgeHelperOption]:
++    """Yordamchi tanlash ro'yxati: shu postga biriktirilgan faol hodimlar (`/terminal/employees`
++    qoidasi), brigadada allaqachon borlari chiqarib tashlanadi. Lavozim bo'yicha filtr YO'Q."""
++    _agent, machine, post = await _agent_machine(db, authorization)
++    on_crew = [s.employee_id for s in await crew_sessions(db, machine.id)]
++    rows = (
++        await db.execute(
++            select(Employee)
++            .where(
++                Employee.status == EmployeeStatus.ACTIVE,
++                Employee.is_deleted == False,  # noqa: E712
++                Employee.assigned_post_ids.contains([post.id]),
++                Employee.id.not_in(on_crew),
++            )
++            .order_by(Employee.full_name)
++        )
++    ).scalars()
++    out = [BridgeHelperOption(employee_id=e.id, full_name=e.full_name, position=e.position) for e in rows]
++    await db.commit()
++    return out
++
++
++@router.post("/session", response_model=BridgeCrew, operation_id="bridge_start_session")
++async def bridge_start_session(
++    db: SessionDep,
++    body: BridgeSessionStart,
++    request: Request,
++    authorization: str = Header(default=""),
++    _limit: None = Depends(_KDT_LOGIN_RATE_LIMIT),
++) -> BridgeCrew:
++    """Arrachi (`asosiy`) smenasini SHU stanokda ochadi — login+parol yoki beyjik.
++
++    Joriy brigadani ALMASHTIRADI (terminaldagi `join=false` bilan bir xil). Shu arrachi
++    allaqachon `asosiy` bo'lsa — hech narsa o'zgarmaydi (yordamchilari ham qoladi)."""
++    agent, machine, post = await _agent_machine(db, authorization)
++    agent_id, agent_name = agent.id, agent.name
++    if body.badge_id is not None:
++        try:
++            employee = await badge_employee(db, body.badge_id, post)
++        except ScanRejected as exc:
++            raise scan_error(exc.code, exc.message) from None
++        how = "beyjik"
++    else:
++        employee = await _login_employee(db, body, post, request)
++        how = "parol"
++    user = await _session_user(db, machine, post)
++    user_id = user.id
++    session = await open_badge_session(db, user=user, machine=machine, post=post, employee=employee)
++    log_action(
++        db,
++        module="sessions",
++        action="started",
++        user_id=user_id,
++        employee_id=employee.id,
++        entity_type="session",
++        entity_id=session.id,
++        message=f"KDT plagini ({how}): arrachi {employee.full_name} — {machine.name}",
++        meta={"agent_id": agent_id, "agent": agent_name, "role": SessionRole.ASOSIY.value},
++        ip=client_ip(request),
++    )
++    await db.commit()
++    await db.refresh(session)
++    await touch_activity(rate_limiter.client, user_id)
++    await ws_manager.publish(
++        "session.started",
++        {"session_id": session.id, "employee": employee.full_name, "machine_id": machine.id, "post_id": post.id},
++    )
++    out = await _crew_read(db, machine, post)
++    await db.commit()
++    return out
++
++
++@router.post("/session/helper", response_model=BridgeCrew, operation_id="bridge_add_helper")
++async def bridge_add_helper(
++    db: SessionDep, body: BridgeHelperAdd, request: Request, authorization: str = Header(default="")
++) -> BridgeCrew:
++    """Arrachi yordamchisini qo'shadi (parolsiz — arrachi ro'yxatdan tanlaydi).
++
++    Ochiq `asosiy` smena SHART (yordamchi u bilan bog'lanadi: `lead_session_id`). Hodim
++    allaqachon brigadada bo'lsa (har qanday rolda) — hech narsa o'zgarmaydi."""
++    agent, machine, post = await _agent_machine(db, authorization)
++    agent_id, agent_name = agent.id, agent.name
++    crew = await crew_sessions(db, machine.id)
++    lead = crew_anchor(crew)
++    if lead is None:
++        raise HTTPException(status_code=409, detail="Avval arrachi smenani ochishi kerak (login yoki beyjik).")
++    employee = await _post_employee(db, body.employee_id, post)
++    # Allaqachon brigadada (yordamchi yoki arrachining o'zi) — idempotent: hech narsa yozilmaydi
++    is_new = all(s.employee_id != employee.id for s in crew)
++    user = await _session_user(db, machine, post)
++    user_id = user.id
++    lead_id = lead.id
++    session = await open_badge_session(
++        db, user=user, machine=machine, post=post, employee=employee, join=True, role=SessionRole.YORDAMCHI, lead=lead
++    )
++    if is_new:
++        log_action(
++            db,
++            module="sessions",
++            action="started",
++            user_id=user_id,
++            employee_id=employee.id,
++            entity_type="session",
++            entity_id=session.id,
++            message=f"KDT plagini: yordamchi {employee.full_name} — {machine.name}",
++            meta={
++                "agent_id": agent_id,
++                "agent": agent_name,
++                "role": SessionRole.YORDAMCHI.value,
++                "lead_session_id": lead_id,
++            },
++            ip=client_ip(request),
++        )
++    await db.commit()
++    await db.refresh(session)
++    await touch_activity(rate_limiter.client, user_id)
++    if is_new:
++        await ws_manager.publish(
++            "session.started",
++            {"session_id": session.id, "employee": employee.full_name, "machine_id": machine.id, "post_id": post.id},
++        )
++    out = await _crew_read(db, machine, post)
++    await db.commit()
++    return out
++
++
++@router.post("/session/end", response_model=BridgeCrew, operation_id="bridge_end_session")
++async def bridge_end_session(
++    db: SessionDep, body: BridgeSessionEnd, request: Request, authorization: str = Header(default="")
++) -> BridgeCrew:
++    """Smenani yopadi: `employee_id` bilan — o'sha a'zo (arrachi bo'lsa yordamchilari ham),
++    usiz — butun brigada. Yopiladigan smena yo'q bo'lsa ham xato emas (idempotent) — joriy
++    brigada qaytadi."""
++    agent, machine, post = await _agent_machine(db, authorization)
++    agent_id, machine_id = agent.id, machine.id
++    ended = await end_crew_sessions(db, machine_id, employee_id=body.employee_id)
++    ended_ids = [s.id for s in ended]
++    for session in ended:
++        log_action(
++            db,
++            module="sessions",
++            action="ended",
++            employee_id=session.employee_id,
++            entity_type="session",
++            entity_id=session.id,
++            message=f"KDT plagini: smena yakunlandi ({session.role})",
++            meta={"agent_id": agent_id},
++            ip=client_ip(request),
++        )
++    await db.commit()
++    for session_id in ended_ids:
++        await ws_manager.publish("session.ended", {"session_id": session_id, "machine_id": machine_id})
++    out = await _crew_read(db, machine, post)
++    await db.commit()
++    return out
++
++
+ # Agent exe tarqatish (2026-08-27, flashka o'rniga). 2026-08-02 da yuklab olish
+ # endpointi olib tashlangan edi — sababi diskda ESKI exe qolib adashtirishi.
+ # Endi manba yagona: CI har deploy'da windows-runner'da exe qurib version.json
+diff --git a/backend/app/api/routes/downtimes.py b/backend/app/api/routes/downtimes.py
+index 5ed1d34d..ec9bdb72 100644
+--- a/backend/app/api/routes/downtimes.py
++++ b/backend/app/api/routes/downtimes.py
+@@ -29,7 +29,7 @@
+     UnreasonedDowntime,
+ )
+ from app.services.downtimes import close_open_locks, sync_machine
+-from app.services.scanning import crew_sessions, scan_error
++from app.services.scanning import crew_anchor, crew_sessions, scan_error
+ from app.services.settings_service import STOP_PROMPT_IDLE_MINUTES, get_setting
+ 
+ router = APIRouter(prefix="/terminal", tags=["terminal"])
+@@ -43,10 +43,10 @@
+ 
+ async def _anchor(db: SessionDep, machine: Machine) -> WorkSession:
+     """Sababni kim kiritadi — brigadaning langar smenasi (skan ham unga yoziladi)."""
+-    crew = await crew_sessions(db, machine.id)
+-    if not crew:
++    anchor = crew_anchor(await crew_sessions(db, machine.id))
++    if anchor is None:  # yordamchilar yolg'iz qolsa ham — skan bilan bir xil qoida
+         raise scan_error("E005", "Aktiv smena yo'q. Terminalda ismingizni bosing yoki beyjikni skanerlang.")
+-    return crew[0]
++    return anchor
+ 
+ 
+ async def _reason(db: SessionDep, body: DowntimeReasonInput) -> DowntimeReason:
+@@ -86,8 +86,8 @@ async def read_pending_downtimes(db: SessionDep, _: TerminalUser, ctx: TerminalC
+     etayotgan. Oldingi smenadagi to'xtash sababini hozirgi odam bilmaydi — sababsiz qoladi.
+     Smena ochilmagan bo'lsa bo'sh ro'yxat: kiritadigan odam yo'q."""
+     machine, _post = ctx
+-    crew = await crew_sessions(db, machine.id)
+-    if not crew:
++    anchor = crew_anchor(await crew_sessions(db, machine.id))
++    if anchor is None:
+         return []
+     await sync_machine(db, machine.id, datetime.now(UTC))
+     await db.commit()
+@@ -100,7 +100,7 @@ async def read_pending_downtimes(db: SessionDep, _: TerminalUser, ctx: TerminalC
+                     Downtime.kind != DowntimeKind.LOCK,
+                     Downtime.reason_id.is_(None),
+                     Downtime.is_deleted == False,  # noqa: E712
+-                    (Downtime.ended_at.is_(None)) | (Downtime.ended_at >= crew[0].created_at),
++                    (Downtime.ended_at.is_(None)) | (Downtime.ended_at >= anchor.created_at),
+                 )
+                 .order_by(Downtime.started_at)
+             )
+diff --git a/backend/app/api/routes/terminal.py b/backend/app/api/routes/terminal.py
+index 2cc82ae2..3ea1a625 100644
+--- a/backend/app/api/routes/terminal.py
++++ b/backend/app/api/routes/terminal.py
+@@ -80,7 +80,7 @@
+     active_session,
+     badge_employee,
+     crew_sessions,
+-    end_session,
++    end_crew_sessions,
+     finalize_scan,
+     instance_stages,
+     open_badge_session,
+@@ -287,13 +287,12 @@ async def end_terminal_session(
+     """Smenani yakunlaydi. `employee_id` berilsa FAQAT o'shaniki — brigadaning
+     qolgani ishlayveradi (biri ketib, ikkinchisi qolishi odatiy hol)."""
+     machine, _post = ctx
+-    crew = await crew_sessions(db, machine.id)
+-    if employee_id is not None:
+-        crew = [s for s in crew if s.employee_id == employee_id]
+-    if not crew:
++    # Arrachi (`asosiy`) yopilsa uning KDT yordamchilari ham yopiladi (`end_crew_sessions`)
++    ended = await end_crew_sessions(db, machine.id, employee_id=employee_id)
++    if not ended:
+         raise NotFoundException("Aktiv smena yo'q.")
+-    for session in crew:
+-        await end_session(db, session)
++    ended_ids = [session.id for session in ended]
++    for session in ended:
+         log_action(
+             db,
+             module="sessions",
+@@ -305,8 +304,8 @@ async def end_terminal_session(
+             ip=client_ip(request),
+         )
+     await db.commit()
+-    for session in crew:
+-        await ws_manager.publish("session.ended", {"session_id": session.id, "machine_id": machine.id})
++    for session_id in ended_ids:
++        await ws_manager.publish("session.ended", {"session_id": session_id, "machine_id": machine.id})
+     return Message(message="Smena yakunlandi.")
+ 
+ 
+diff --git a/backend/app/migrations/versions/c4e9a7d21f60_work_session_role.py b/backend/app/migrations/versions/c4e9a7d21f60_work_session_role.py
+new file mode 100644
+index 00000000..ab45548f
+--- /dev/null
++++ b/backend/app/migrations/versions/c4e9a7d21f60_work_session_role.py
+@@ -0,0 +1,35 @@
++"""Smenada o'rin: arrachi (asosiy) va yordamchi (KDT plagini)
++
++`work_session.role` — `asosiy` | `yordamchi`. Eski qatorlar `asosiy` bo'ladi
++(server_default), ya'ni langar tanlovi ular uchun o'zgarmaydi. `lead_session_id` —
++yordamchi qaysi arrachining smenasiga yordam bergani (yordamchi KPI hisoboti uchun).
++
++Revision ID: c4e9a7d21f60
++Revises: 1b7272bb494e
++Create Date: 2026-12-16
++
++"""
++
++from collections.abc import Sequence
++from typing import Union
++
++import sqlalchemy as sa
++from alembic import op
++
++# revision identifiers, used by Alembic.
++revision: str = "c4e9a7d21f60"
++down_revision: Union[str, None] = "1b7272bb494e"
++branch_labels: Union[str, Sequence[str], None] = None
++depends_on: Union[str, Sequence[str], None] = None
++
++
++def upgrade() -> None:
++    op.add_column("work_session", sa.Column("role", sa.String(length=30), server_default="asosiy", nullable=False))
++    op.add_column("work_session", sa.Column("lead_session_id", sa.Integer(), nullable=True))
++    op.create_foreign_key("fk_work_session_lead_session", "work_session", "work_session", ["lead_session_id"], ["id"])
++
++
++def downgrade() -> None:
++    op.drop_constraint("fk_work_session_lead_session", "work_session", type_="foreignkey")
++    op.drop_column("work_session", "lead_session_id")
++    op.drop_column("work_session", "role")
+diff --git a/backend/app/models/enums.py b/backend/app/models/enums.py
+index 210bfb95..bd2aa82c 100644
+--- a/backend/app/models/enums.py
++++ b/backend/app/models/enums.py
+@@ -252,6 +252,19 @@ class SessionStatus(StrEnum):
+     ENDED = "ended"
+ 
+ 
++class SessionRole(StrEnum):
++    """Smenadagi o'rin (`work_session.role`) — KDT avtomatik arrasi uchun (docs/09).
++
++    `asosiy` — skan YOZILADIGAN odam (arrachi); terminal/login/beyjik ochgan HAR smena shu.
++    `yordamchi` — arrachi KDT plaginida o'zi tanlagan sherik: parolsiz, skan unga
++    yozilmaydi va u hech qachon langar bo'lmaydi (`scanning.crew_anchor`). Uning
++    smenasi faqat vaqt/ish markazi uchun saqlanadi (yordamchi KPI hisoboti).
++    """
++
++    ASOSIY = "asosiy"
++    YORDAMCHI = "yordamchi"
++
++
+ class DowntimeKind(StrEnum):
+     """To'xtash turi (`downtime.kind`). Frontenddagi `DOWNTIME_KIND_LABELS` (lib/mes.ts) bilan qo'lda oynalangan.
+ 
+diff --git a/backend/app/models/scan.py b/backend/app/models/scan.py
+index b4d73038..47950b32 100644
+--- a/backend/app/models/scan.py
++++ b/backend/app/models/scan.py
+@@ -4,7 +4,7 @@
+ from sqlalchemy.orm import Mapped, mapped_column
+ 
+ from .base import BaseModel
+-from .enums import SessionStatus, db_enum
++from .enums import SessionRole, SessionStatus, db_enum
+ 
+ 
+ class WorkSession(BaseModel):
+@@ -23,6 +23,14 @@ class WorkSession(BaseModel):
+         db_enum(SessionStatus), default=SessionStatus.ACTIVE, index=True, kw_only=True
+     )
+     ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, kw_only=True)
++    #: Brigadadagi o'rni. Langar (skan yoziladigan smena) faqat `asosiy` lardan
++    #: tanlanadi (`scanning.crew_anchor`); `yordamchi` ni faqat KDT plagini ochadi.
++    role: Mapped[SessionRole] = mapped_column(
++        db_enum(SessionRole), default=SessionRole.ASOSIY, server_default=SessionRole.ASOSIY.value, kw_only=True
++    )
++    #: Yordamchi KIMGA yordam bergani — arrachining (`asosiy`) smenasi. Asosiy smena
++    #: yopilsa uning yordamchilari ham yopiladi (`scanning.end_session`).
++    lead_session_id: Mapped[int | None] = mapped_column(ForeignKey("work_session.id"), default=None, kw_only=True)
+ 
+ 
+ class Scan(BaseModel):
+diff --git a/backend/app/schemas/bridge_agents.py b/backend/app/schemas/bridge_agents.py
+index 414a8e60..4b268309 100644
+--- a/backend/app/schemas/bridge_agents.py
++++ b/backend/app/schemas/bridge_agents.py
+@@ -1,7 +1,9 @@
+ from datetime import datetime
+ from typing import Annotated, Any, Literal
+ 
+-from pydantic import BaseModel, ConfigDict, Field
++from pydantic import BaseModel, ConfigDict, Field, model_validator
++
++from app.models.enums import PostCode, SessionRole
+ 
+ 
+ class BridgeAgentRead(BaseModel):
+@@ -189,3 +191,69 @@ class KdtPartsRead(BaseModel):
+     #: true = material bo'yicha filtr qo'llandi; false = mos material topilmadi, buyurtmaning barcha detallari
+     material_matched: bool
+     parts: list[KdtPart]
++
++
++# --- KDT plagini: brigada (arrachi + yordamchilar), agent tokeni bilan (docs/09) ---
++
++
++class BridgeCrewMember(BaseModel):
++    session_id: int
++    employee_id: int
++    full_name: str
++    position: str | None
++    #: `asosiy` — arrachi, skan unga yoziladi; `yordamchi` — u tanlagan sherik
++    role: SessionRole
++    #: Smena ochilgan payt (`work_session.created_at`)
++    started_at: datetime
++    #: Yordamchi qaysi arrachi smenasiga yordam beradi; `asosiy` da null
++    lead_session_id: int | None = None
++
++
++class BridgeCrew(BaseModel):
++    """Agent bog'langan ish markazining OCHIQ brigadasi. `members` — avval `asosiy`, keyin
++    yordamchilar (har biri ochilish tartibida). `asosiy` yo'q bo'lsa skan E005 bilan rad etiladi."""
++
++    machine_id: int
++    machine_name: str
++    post_code: PostCode
++    members: list[BridgeCrewMember]
++    #: ARRA tig'i resursini tugatgan — admin «almashtirildi» deguncha skan E013 bilan rad etiladi
++    tig_blocked: bool
++
++
++class BridgeHelperOption(BaseModel):
++    """Yordamchi sifatida tanlash mumkin bo'lgan hodim (postga biriktirilgan, faol)."""
++
++    employee_id: int
++    full_name: str
++    position: str | None
++
++
++class BridgeSessionStart(BaseModel):
++    """Arrachi smenasini ochish — IKKI yo'ldan BITTASI: login+parol YOKI beyjik QR."""
++
++    username: Annotated[str | None, Field(default=None, min_length=1, max_length=100)]
++    password: Annotated[str | None, Field(default=None, min_length=1, max_length=128)]
++    badge_id: Annotated[str | None, Field(default=None, min_length=8, max_length=36)]
++
++    @model_validator(mode="after")
++    def _bitta_yol(self) -> "BridgeSessionStart":
++        login = self.username is not None or self.password is not None
++        if login and self.badge_id is not None:
++            raise ValueError("Login+parol YOKI beyjik — ikkalasi birga emas.")
++        if login and (self.username is None or self.password is None):
++            raise ValueError("Login va parol ikkalasi ham kerak.")
++        if not login and self.badge_id is None:
++            raise ValueError("Login+parol yoki beyjik kerak.")
++        return self
++
++
++class BridgeHelperAdd(BaseModel):
++    employee_id: int
++
++
++class BridgeSessionEnd(BaseModel):
++    """`employee_id` berilsa — faqat o'sha a'zo (arrachi bo'lsa yordamchilari bilan);
++    berilmasa — ish markazidagi BUTUN brigada."""
++
++    employee_id: int | None = None
+diff --git a/backend/app/services/scanning.py b/backend/app/services/scanning.py
+index b82b4c69..46bf709c 100644
+--- a/backend/app/services/scanning.py
++++ b/backend/app/services/scanning.py
+@@ -26,6 +26,7 @@
+     OrderStatus,
+     PachkaStatus,
+     PostCode,
++    SessionRole,
+     SessionStatus,
+     UserRole,
+ )
+@@ -199,7 +200,15 @@ async def badge_employee(db: AsyncSession, badge_id: str, post: Post) -> Employe
+ 
+ 
+ async def open_badge_session(
+-    db: AsyncSession, *, user: User, machine: Machine, post: Post, employee: Employee, join: bool = False
++    db: AsyncSession,
++    *,
++    user: User,
++    machine: Machine,
++    post: Post,
++    employee: Employee,
++    join: bool = False,
++    role: SessionRole = SessionRole.ASOSIY,
++    lead: WorkSession | None = None,
+ ) -> WorkSession:
+     """Smenani ochadi — beyjik skani ham, ismni bosish ham shu yerga keladi.
+ 
+@@ -209,30 +218,96 @@ async def open_badge_session(
+     esa `join=True` bilan ATAYLAB so'raladi ("+ Qo'shish"), aks holda ikkalasiga
+     ham jimgina ish yozilib ketardi.
+ 
+-    Bir odamni ikki marta qo'shib bo'lmaydi: mavjud smenasi qaytariladi.
++    Bir odamni ikki marta qo'shib bo'lmaydi: mavjud smenasi qaytariladi. Bitta
++    istisno — brigadada YORDAMCHI bo'lib turgan odam `join=False` bilan `asosiy`
++    bo'lib kirsa (KDT plaginida arrachi bo'lib login qilsa): bu brigadani
++    almashtirish, ya'ni eski brigada (o'sha yordamchi smenasi ham) yopiladi va
++    u `asosiy` smena bilan qayta ochiladi — aks holda skan yozadigan odam qolmasdi.
++
++    `role`/`lead` — faqat KDT plagini (`bridge_agents`) beradi: yordamchi
++    `role=YORDAMCHI, join=True, lead=<arrachi smenasi>`. Terminal, beyjik va
++    parol yo'llari sukutdagi `asosiy` ni ochadi — ular uchun xulq o'zgarmagan.
+     """
+     # Qulf beyjik bilan ochiladi va u aynan shu yerga keladi — qulf to'xtashi (LOCK) shu paytda
+     # tugaydi. Qaytib kelgan odamning o'z smenasi ochiq bo'lsa ham (pastdagi erta qaytish).
+     await close_open_locks(db, machine.id, datetime.now(UTC))
+     crew = await crew_sessions(db, machine.id)
+     mine = next((s for s in crew if s.employee_id == employee.id), None)
+-    if mine is not None:
++    promote = mine is not None and not join and role == SessionRole.ASOSIY and mine.role == SessionRole.YORDAMCHI
++    if mine is not None and not promote:
+         return mine
+     if not join:
+         now = datetime.now(UTC)
+         for previous in crew:
+             previous.status = SessionStatus.ENDED
+             previous.ended_at = now
+-    session = WorkSession(employee_id=employee.id, user_id=user.id, machine_id=machine.id, post_id=post.id)
++    session = WorkSession(
++        employee_id=employee.id,
++        user_id=user.id,
++        machine_id=machine.id,
++        post_id=post.id,
++        role=role,
++        lead_session_id=lead.id if lead is not None else None,
++    )
+     db.add(session)
+     await db.flush()
+     return session
+ 
+ 
+-async def end_session(db: AsyncSession, session: WorkSession) -> None:
++async def _open_helpers(db: AsyncSession, lead_ids: list[int]) -> list[WorkSession]:
++    """Shu `asosiy` smenalarga bog'langan OCHIQ yordamchi smenalari."""
++    if not lead_ids:
++        return []
++    return list(
++        (
++            await db.execute(
++                select(WorkSession).where(
++                    WorkSession.lead_session_id.in_(lead_ids),
++                    WorkSession.status == SessionStatus.ACTIVE,
++                    WorkSession.is_deleted == False,  # noqa: E712
++                )
++            )
++        )
++        .scalars()
++        .all()
++    )
++
++
++async def end_session(db: AsyncSession, session: WorkSession) -> list[WorkSession]:
++    """Smenani yopadi. `asosiy` smena bo'lsa uning YORDAMCHILARI ham yopiladi.
++
++    Qaytgani — QO'SHIMCHA yopilgan yordamchi smenalari (chaqiruvchi ular uchun ham
++    audit/WS yozishi mumkin). Yordamchi arrachisiz qolmaydi: usiz u brigadada
++    langarsiz osilib turar (skan baribir rad etiladi), vaqti esa KPI ga yozilaverardi.
++    """
++    now = datetime.now(UTC)
+     session.status = SessionStatus.ENDED
+-    session.ended_at = datetime.now(UTC)
++    session.ended_at = now
++    helpers = await _open_helpers(db, [session.id]) if session.role == SessionRole.ASOSIY else []
++    for helper in helpers:
++        helper.status = SessionStatus.ENDED
++        helper.ended_at = now
+     await db.flush()
++    return helpers
++
++
++async def end_crew_sessions(db: AsyncSession, machine_id: int, *, employee_id: int | None = None) -> list[WorkSession]:
++    """Ish markazi brigadasini (yoki `employee_id` berilsa faqat o'sha a'zoni) yopadi.
++
++    `end_session` qoidasi bilan: `asosiy` yopilsa uning yordamchilari ham yopiladi.
++    Qaytgani — HAMMA yopilgan smena (takrorsiz); bo'sh = yopiladigan smena yo'q.
++    Audit/WS/commit chaqiruvchida (terminal va KDT plagini yo'li).
++    """
++    crew = await crew_sessions(db, machine_id)
++    if employee_id is not None:
++        crew = [s for s in crew if s.employee_id == employee_id]
++    ended: dict[int, WorkSession] = {}
++    for session in crew:
++        if session.id in ended:  # oldingi arrachi bilan birga yopilgan yordamchi
++            continue
++        for closed in [session, *await end_session(db, session)]:
++            ended[closed.id] = closed
++    return list(ended.values())
+ 
+ 
+ async def end_employee_sessions(db: AsyncSession, employee_id: int) -> int:
+@@ -259,11 +334,13 @@ async def end_employee_sessions(db: AsyncSession, employee_id: int) -> int:
+         .scalars()
+         .all()
+     )
++    # Arrachi nofaol qilinsa uning yordamchilari ham ketadi (`end_session` qoidasi)
++    helpers = await _open_helpers(db, [s.id for s in open_sessions if s.role == SessionRole.ASOSIY])
+     now = datetime.now(UTC)
+-    for session in open_sessions:
++    for session in [*open_sessions, *helpers]:
+         session.status = SessionStatus.ENDED
+         session.ended_at = now
+-    return len(open_sessions)
++    return len(open_sessions) + len(helpers)
+ 
+ 
+ async def crew_sessions(db: AsyncSession, machine_id: int) -> list[WorkSession]:
+@@ -297,8 +374,19 @@ async def crew_sessions(db: AsyncSession, machine_id: int) -> list[WorkSession]:
+     )
+ 
+ 
++def crew_anchor(crew: list[WorkSession]) -> WorkSession | None:
++    """Brigadaning LANGARI — skan, brak va to'xtash sababi kimga yoziladi.
++
++    Ochilish tartibidagi BIRINCHI `asosiy` smena. Yordamchi (`yordamchi`, KDT
++    plagini) HECH QACHON langar bo'lmaydi: brigadada faqat yordamchilar qolsa —
++    langar yo'q (`None`), ya'ni skan E005 bilan rad etiladi. Eski qatorlarning
++    hammasi `asosiy` — ular uchun bu ilgarigi `crew[0]` ning aynan o'zi.
++    """
++    return next((s for s in crew if s.role == SessionRole.ASOSIY), None)
++
++
+ async def active_session(db: AsyncSession, machine: Machine) -> WorkSession:
+-    """Skan qaysi smenaga yoziladi — brigadaning BIRINCHI (smenani ochgan) a'zosi.
++    """Skan qaysi smenaga yoziladi — brigadaning BIRINCHI `asosiy` a'zosi (`crew_anchor`).
+ 
+     Skan qatorida bitta `employee_id` bor — langar smena egasi; hisobot ham skanni
+     unga to'liq yozadi (smena vaqti bo'yicha bo'lish yo'q — 2026-09-03 qarori).
+@@ -309,10 +397,9 @@ async def active_session(db: AsyncSession, machine: Machine) -> WorkSession:
+     edi: u hisobga soxta hodim yozuvi yaratib ("arrachi", "omborchi") smenani o'sha
+     nomdan ochardi va olib tashlandi (`c7e2b4f81d39`).
+     """
+-    crew = await crew_sessions(db, machine.id)
+-    if not crew:
++    session = crew_anchor(await crew_sessions(db, machine.id))
++    if session is None:
+         raise ScanRejected("E005", "Aktiv smena yo'q. Terminalda ismingizni bosing yoki beyjikni skanerlang.")
+-    session = crew[0]
+     employee = await db.get(Employee, session.employee_id)
+     if employee is None or employee.status != EmployeeStatus.ACTIVE:
+         raise ScanRejected("E006", "Hodim nofaol. Adminga murojaat qiling.")
+diff --git a/docs/03-backend-api.md b/docs/03-backend-api.md
+index 848cce4f..a008582a 100644
+--- a/docs/03-backend-api.md
++++ b/docs/03-backend-api.md
+@@ -198,7 +198,7 @@ Brute-force himoyasi: `RateLimit(limit=settings.LOGIN_RATE_LIMIT_ATTEMPTS, perio
+ |---|---|---|---|---|---|
+ | POST | `/api/v1/logout` | Ha (`CurrentUser`) | — | `Message` — "Tizimdan muvaffaqiyatli chiqildi" | `end_session` (O'Z ochiq smenalari; qurilma hisobida shu hisob ochgan smenalar ham) + audit `auth/logout` + `mark_refresh_token_used(jti)` + `clear_auth_cookies(response)` |
+ 
+-**Smena ham yopiladi:** kirish uni ochgan (`login._open_shift_for`), shuning uchun chiqish uni yopmasa hisob yopilib smena ochiq qolardi — terminal "Kim ishlayapti?" da ketgan odamni ko'rsatar, ish haqi esa unga yozilib turaverardi. Faqat O'Z smenasi yopiladi: beyjik bilan qo'shilgan sherigining smenasiga tegilmaydi, u boshqa odam va o'zi chiqadi. **Qurilma hisobi** (`role == TERMINAL` yoki `is_system` post hisobi) esa hech bir hodimga bog'lanmagan — beyjik bilan ochilgan smenalar `work_session.user_id` da shu hisob nomidan yoziladi (`login._terminal_user`), shuning uchun u chiqqanda `WorkSession.user_id == current_user.id` smenalar ham yopiladi, ya'ni monoblok brigadasi. Ilgari ular chiqishda yopilmasdi; harakatsizlikdan chiqarilgan monoblok (`useIdleLogout`) bilan bu tun bo'yi ochiq brigadaga aylanardi. Cookie'dagi refresh token buzuq yoki eskirgan bo'lsa xato yutiladi — chiqish baribir bajariladi. Chiqish audit logga `auth/logout` bo'lib yoziladi (`user_id`, IP) — smenalarni yopish bilan BIR tranzaksiyada.
++**Smena ham yopiladi:** kirish uni ochgan (`login._open_shift_for`), shuning uchun chiqish uni yopmasa hisob yopilib smena ochiq qolardi — terminal "Kim ishlayapti?" da ketgan odamni ko'rsatar, ish haqi esa unga yozilib turaverardi. Faqat O'Z smenasi yopiladi: beyjik bilan qo'shilgan sherigining smenasiga tegilmaydi, u boshqa odam va o'zi chiqadi. Istisno — KDT yordamchilari (`role=yordamchi`): arrachi smenasi yopilganda (`end_session`) unga `lead_session_id` bilan bog'langan yordamchilar ham yopiladi (docs/09 §1.2). **Qurilma hisobi** (`role == TERMINAL` yoki `is_system` post hisobi) esa hech bir hodimga bog'lanmagan — beyjik bilan ochilgan smenalar `work_session.user_id` da shu hisob nomidan yoziladi (`login._terminal_user`), shuning uchun u chiqqanda `WorkSession.user_id == current_user.id` smenalar ham yopiladi, ya'ni monoblok brigadasi. Ilgari ular chiqishda yopilmasdi; harakatsizlikdan chiqarilgan monoblok (`useIdleLogout`) bilan bu tun bo'yi ochiq brigadaga aylanardi. Cookie'dagi refresh token buzuq yoki eskirgan bo'lsa xato yutiladi — chiqish baribir bajariladi. Chiqish audit logga `auth/logout` bo'lib yoziladi (`user_id`, IP) — smenalarni yopish bilan BIR tranzaksiyada.
+ 
+ **Bog'lanishlar:** `backend/app/api/deps.py`, `backend/app/core/security.py` (`clear_auth_cookies`, `verify_token`, `REFRESH_COOKIE_NAME`), `backend/app/api/routes/login.py` (`mark_refresh_token_used`, `refresh_days`), `backend/app/services/scanning.py` (`end_session`), `backend/app/models` (`Employee`, `WorkSession`).
+ 
+@@ -599,7 +599,7 @@ Modul darajasida: `RateLimit(limit=60, period=300)` bog'liqlik sifatida (faqat X
+ | GET | `/api/v1/terminal/context` | terminal/operator | Ish markazi+post konteksti va shu ish markazidagi OCHIQ smenalar ro'yxati (`crew` — brigada); smena muddati yo'q — u faqat «Chiqish», logout yoki keyingi kirish bilan yopiladi. Smenani `GET /terminal/context` o'zi ochmaydi: uch yo'l bor — `POST /terminal/session` (beyjik skani yoki ismni bosish), `/login/badge`, yoxud post rolidagi shaxsiy hisobning `/login/access-token` orqali parol bilan kirishi (`_open_shift_for` — `POST /login/access-token` qatoridagi besh istisno bilan). Post bo'lmagan rollarda smena umuman ochilmaydi. Ilgari operator rollarida "login = smena" shoxi bor edi, u soxta mirror hodim yozuvi bilan birga olib tashlangan (`c7e2b4f81d39`). `agent_online: bool \| null` + `agent_prints` — shu ish markazidagi MES agent holati (panel/chop etishdagi 6 daqiqalik oyna bilan bir ta'rif; null = agent biriktirilmagan; can_print'siz faqat-skan agent HAM qamraladi — u o'lsa skanlar jimgina yo'qolardi). Terminal headeri FAQAT uzilganda qizil «AGENT UZILGAN» chipini ko'rsatadi (onlaynda hech narsa — tray dublikati bo'lmasin; ikonka rolga qarab printer/skaner), jonli o'zgarish `bridge.connected/disconnected` WS eventlaridan (endi `machine_id` ham bor). `has_andon` — shu ish markazidan so'nggi 7 kunda Pico (`andon_event`) hodisasi kelganmi: faqat shunda terminal to'xtash sababini so'raydi (quyida `downtimes.py`). **Chek qurilmasi maydonlari** (2026-09-24, quyida `terminal_devices.py`): `print_lock` — ish markazida kamida bitta ULANGAN chek qurilmasi bor, ya'ni chek faqat undan chiqadi; `print_allowed` — SHU brauzer chek chiqara oladimi (`print_lock=false` da doim `true`); `print_device_name` — shu brauzer ulangan qurilma bo'lsa uning nomi; `print_pairing` — ish markazida kodi hali amal qilayotgan (kiritilmagan) qurilma bor. Brauzer ulangan qurilma bo'lsa so'rov uning `last_seen_at` ini yangilaydi (daqiqasiga ko'pi bilan bir marta) va `terminal_device` cookie'sini qayta o'rnatadi — muddati har ochilishda yana 400 kunga uzayadi. Terminal headeri `print_lock && !print_allowed` da qizil «Chek chiqmaydi», `print_pairing` bo'lib shu brauzer hali ulanmagan bo'lsa «Qurilmani ulash» belgisini ko'rsatadi (boshqa holatda hech narsa; chek tugmalari YASHIRILMAYDI — to'siq serverda); shu ish markazining `terminal_device.*` WS eventi kelsa kontekst qayta so'raladi |
+ | GET | `/api/v1/terminal/employees` | terminal/operator | "Kim ishlayapti?" ro'yxati — shu postga biriktirilgan FAOL hodimlar. Monoblok TERMINAL hisobi bilan allaqachon kirgan, ya'ni ro'yxat ochiq emas. Ismni bosish AUTENTIFIKATSIYA emas, ATRIBUTSIYA: qurilma tanitilgan, endi kim ishlayotgani yoziladi |
+ | POST | `/api/v1/terminal/session` | terminal/operator | Smenani ochadi. IKKI yo'l, natijasi bir xil: `badge_id` (skaneri bor post — bitta harakat) yoki `employee_id` (ekrandagi "Kim ishlayapti?" ro'yxatidan ism). `join=true` — BRIGADAGA qo'shiladi (ARRA da ikki kishi birga ishlaydi); sukut bo'yicha ALMASHTIRADI, ya'ni yakunlashni unutish xavfsiz tomonga og'adi. Bir odam ikki marta qo'shilmaydi — mavjud smenasi qaytariladi. Xatolar 422 `{code: "E006", message}` — beyjik topilmadi / nofaol / bu postga biriktirilmagan; WS `session.started` |
+-| POST | `/api/v1/terminal/session/end` | terminal/operator | Smenani yakunlaydi. `?employee_id=` berilsa FAQAT o'shaniki — brigadaning qolgani ishlayveradi (biri ketib, ikkinchisi qolishi odatiy hol); berilmasa hammasi. Aktiv smena bo'lmasa 404; WS `session.ended` |
++| POST | `/api/v1/terminal/session/end` | terminal/operator | Smenani yakunlaydi. `?employee_id=` berilsa FAQAT o'shaniki — brigadaning qolgani ishlayveradi (biri ketib, ikkinchisi qolishi odatiy hol); berilmasa hammasi. `asosiy` (arrachi) smena yopilsa uning KDT yordamchilari (`lead_session_id`) ham yopiladi (`scanning.end_crew_sessions`, docs/09 §1.2) — audit va WS har biriga. Aktiv smena bo'lmasa 404; WS `session.ended` |
+ | GET | `/api/v1/terminal/orders` | terminal/operator | Shu postga tegishli aktiv buyurtmalar (post sahifalari tanlagichi). Tartib: prioritet (`URGENT→HIGH→MEDIUM→LOW`), keyin deadline (nulls oxirida), keyin id — ifoda `models/order.py: PRIORITY_RANK` da, TABLO bilan UMUMIY (ikki joyda yozilsa ular ajralib ketardi va ishchi terminalda ko'rgan navbat devordagi taxtaga mos kelmasdi). `done`/`total` post semantikasida: ARRA — chek chiqarilgan YOKI skan qilingan nusxalar, **faqat ARRA marshruti bor detallar bo'yicha** (aks holda arradan o'tmaydigan detalning cheki — masalan roverchi o'zi chiqargani — arra hisobini jamidan oshirib yuborardi va listlar hali kesilmagan proyekt ro'yxatdan yo'qolardi); KROMKA — detal bo'yicha (nusxaning hamma tomoni skan bo'lsa "qilingan"); boshqa postlarda skan yig'indisi. Ishi TUGAGAN (`done >= total`) buyurtma HAR POSTDA ro'yxatdan tushadi — ilgari bu qoida faqat ARRA'da ishlar, boshqa postlarda tugagan proyektlar ro'yxatda abadiy turaverardi. Kartada (`TerminalOrderCard`) `materials`, `sheets_total`, `has_cutmap`. Kromka metri va teshik soni kartada ATAYLAB yo'q — ular buyurtma TANLASHGA ta'sir qilmaydi (ro'yxat prioritet va muddat bo'yicha tartiblangan), karta esa takrorlanuvchi plitka; ular post SAHIFASIDA ko'rsatiladi (pastdagi `/kromka` va `/prisadka` qatorlariga qara). `sheets_total` kesish postlarida (ARRA/ROVER) faqat SHU postniki: buyurtmada bu postga bog'langan list bo'lmasa — 0 (ilgari `None` "kesish posti emas" deb tushunilib jami list ko'rsatilardi); boshqa postlarda buyurtmaning hamma listi. So'rov `survey` va `machine_assignments` JSONB'larini `defer()` qiladi — kartada `cutmap` va `material_usage` kerak, qolgan ikkitasi bu yerda o'qilmaydi |
+ | GET | `/api/v1/terminal/orders/{id}/cutmap` | terminal/operator | ARRA/ROVER kesish xaritasi: ROVER ham ochadi — marshruti arradan boshlanmagan detal butun listi bilan frezerda kesiladi, ya'ni roverchiga ham joylashuv kerak; shu ikkisidan boshqa postda 403 ("Kesish xaritasi faqat arra va rover postida ko'rsatiladi."). Har post O'Z skanlarini ko'radi (`done` — `build_cutmap_state` ga berilgan `post_id` bo'yicha), listlarni esa frontend `arra_route` bilan ajratadi; katak holati serverda — terminal qayta yonganda saqlanib qoladi. `CutmapInstanceState.custom` — detal NOSTANDART (`Part.is_custom`): marshrutini texnolog qo'lda chizgan va u arradan boshlanmasligi mumkin, shuning uchun xaritada binafsha chiqadi (chek chiqarilgach yashil). `CutmapState.machining` — detalning paz/freza ishlovi, kalit `CutmapCell.id` (`model.holes` bilan bir xil): `Part.xnc_summary` dan HAR SO'ROVDA o'qiladi, `order.cutmap` ichiga yozilmaydi — u yuklashda muzlaydi va eski buyurtma qayta yuklanmaguncha bo'sh qolardi |
+ | GET | `/api/v1/terminal/orders/{id}/kromka` | terminal/operator | KROMKA/OVAL sahifasi (boshqa postda 403): shu post marshrutidagi qadamlar, har nusxada `done` (post skanlari) / `sides` (`per_instance` — KROMKA marshrutda birinchi kelganda qirralar soni, takrorida 1; OVAL da doim 1), `process_code` (3 — kromka, 4 — fasat kromka, 5 — oval), `paz_sides`/`frez_sides` (paz/freza qaysi qirrada — chek eskizi bilan bitta manba, 2026-09-13 gacha yuklangan detallarda bo'sh), `ready`/`at`/`defect` (nusxa YETIB KELGANMI — marshrutdagi oldingi yoqilgan qadam tugaganmi; kelmagan bo'lsa `at` — hozir qaysi postda; `defect` — ochiq braki bormi). 2026-09-21 gacha bu `arra_passed` edi va ARRA'ga QOTIRILGAN bo'lgan: prodda o'lchandi, 3002 kromka qadamining 33 tasida oldingi qadam ARRA emas (23 PRISADKA, 10 STOLYARKA — nostandart marshrutlar), ya'ni ular arra kesishi bilanoq «kelgan» bo'lib ko'rinardi. `at` — kutilayotgan qadam posti, `instance_stages()` esa TUGAGAN postni beradi: chiziqli marshrutda bir joy, uzilishda emas, `bands` (`BandUsage[]`: qaysi lentadan necha metr, ko'pdan ozga — kromkachi ishni boshlashdan oldin skladdan aynan shu rulonlarni olib keladi; guruhlash NOM bo'yicha, chunki `code` ko'pincha bo'sh), `holes` (teshik o'rinlari — `cutmap["holes"]` dan, CHEK bilan bitta manba: `holes_by_label_num()`; terminal luppasi shu bilan chekdagi chizmani chizadi va kromkachi qo'lidagi detalni unga moslab, simmetrik detalda qaysi qirra lentalanishini aniqlaydi) |
+@@ -820,6 +820,11 @@ Router `/api/v1/bridge-agents` prefiksi bilan **himoyasiz** ulanadi (`/pair` cha
+ | GET | `/api/v1/bridge-agents/{id}/logs` | `AdminUser` | O'sha agentning oxirgi log satrlari (eng yangisi birinchi), `list[str]`. Agent topilmasa 404 |
+ | POST | `/api/v1/bridge-agents/scan` | Agent tokeni (`Authorization: Bearer`) | **Muvaffaqiyatli skan smena EGASINING faolligini ham yangilaydi** (`touch_activity(session.user_id)`, 2026-10-28): busiz server uchun yagona dalil brauzerning pingi edi va WS uzilganda ishlab turgan odam «harakatsiz» bo'lib chiqarilardi. Skan-forvard: stanok skaneri o'qigan QR agent orqali MES'ga yoziladi — agentga bog'langan ish markazining AKTIV sessiyasi nomidan (`record_scan_at` + `finalize_scan`, odatdagi skan yo'li); ish markazi bog'lanmagan / sessiya yo'q — 409; sessiya terminal bilan AYNAN bir xil `active_session` qoidasidan o'tadi — langar smena egasi nofaol bo'lsa ham 409 (smenaning MUDDATI esa yo'q); rad etilgan skan ham `log_rejected_scan` bilan `scan`/`rejected` audit logga tushadi, javob `ScanResult`. **STANOK FORVARDI QOROVULI (2026-09-12):** shu nusxa oxirgi 10 soniyada BOSHQA postda skan qilingan bo'lsa forvard yozilmaydi — `E010`, `record_scan_at(from_agent=True)`. Agent o'z kompyuteridagi HAR QANDAY skanni eshitadi, brauzerda esa boshqa postning terminali ochiq bo'lishi mumkin (monoblok ishlamay qolganda tsex shunday qiladi): bitta fizik skan ikki postga tushardi. `E010` da WS `scan.rejected` YUBORILMAYDI — ish to'g'ri bajarilgan, terminal ekraniga yolg'on qizil banner chiqmasin; audit yozuvi qoladi. **QOLDIQ (`ATX-`) va QADOQ (`PK-`) QR'lari skan yo'liga umuman qo'yilmaydi** — 422 `{code: "SKIP", message: "Bu QR detal skani emas — terminalda skanerlang."}`: ularning o'z oqimi bor (ATX terminal `/scans` da to'liq ma'lumot beradi, PK esa TMO qabulida ishlatiladi), stanok skaneridan o'tsa esa `_QR_RE` dan yiqilib E002 "QR formati buzuq" degan qizil xato berardi. **BEYJIK (UUID) esa jimgina chetlab o'tiladi** (`_BADGE_RE` — yuqoridagi `ATX-`/`PK-` tekshiruvidan KEYIN, ish markazi va sessiya qorovullaridan OLDIN, 422 `{code: "BADGE"}`): operator smena ochish uchun beyjigini skanerlaganda agentning global klaviatura kuzatuvchisi uni ham ilib olardi va odatdagi yo'ldan o'tib E002 bilan rad etilardi — audit shovqini + terminal ekranida QIZIL banner va xato ovozi (prodda 9 marta o'lchandi). Endi log ham, WS xabari ham yo'q; yangi agent (v1.4.4+) buni umuman jo'natmaydi, serverdagi tekshiruv eski agentlar uchun; **BEKOR QILINGAN AGENT DARHOL UZILADI**: `regenerate`/`delete` Redisga `mes:agent:revoked:{id}` bayrog'ini qo'yadi (TTL 10 daq) va `last_seen_at` ni tozalaydi — `/ws/bridge` sikli bayroqni HAR iteratsiyada (~5 s) o'qiydi, panel esa darhol "Uzilgan" ko'rsatadi (ilgari revoke faqat 5 daqiqalik `touch_agent` da sezilardi: bekor qilingan token shu vaqt davomida chek olib chop etaverardi — 295 s repro bilan o'lchangan). `delete` navbatdagi cheklarni ham o'chiradi va nechtasi bekor qilinganini javobda aytadi; `pair` bayroqni tozalaydi. Bir ish markaziga ikkinchi agentni bog'lash 409; **`print_label: true` (avtomatik arra — KDT, 2026-12-13):** skan yozilsa (va `duplicate` bo'lmasa, agentda `can_print` bo'lsa) nusxaning cheki SHU agentning printeriga navbatga qo'yiladi (`print_label` arq taski, `label_printed_at` + `label_post_id` atomik — `_claim_label` bilan bir xil "bir nusxa — bir chek" qoidasi; chek allaqachon chiqqan bo'lsa skan yoziladi, qog'oz qayta chiqmaydi), `print`/`label_sent` audit va `label.printed` WS hodisasi chiqadi — ARRA xaritasi jonli yangilanadi. Odatdagi skaner forvardi bu maydonni yubormaydi (default `false`). **STANOK FORVARDI QOROVULI (2026-09-12):** shu nusxa oxirgi 10 soniyada BOSHQA postda skan qilingan bo'lsa forvard yozilmaydi — `E010`, `record_scan_at(from_agent=True)`. Agent o'z kompyuteridagi HAR QANDAY skanni eshitadi, brauzerda esa boshqa postning terminali ochiq bo'lishi mumkin (monoblok ishlamay qolganda tsex shunday qiladi): bitta fizik skan ikki postga tushardi. `E010` da WS `scan.rejected` YUBORILMAYDI — ish to'g'ri bajarilgan, terminal ekraniga yolg'on qizil banner chiqmasin; audit yozuvi qoladi. **QOLDIQ (`ATX-`) va QADOQ (`PK-`) QR'lari skan yo'liga umuman qo'yilmaydi** — 422 `{code: "SKIP", message: "Bu QR detal skani emas — terminalda skanerlang."}`: ularning o'z oqimi bor (ATX terminal `/scans` da to'liq ma'lumot beradi, PK esa TMO qabulida ishlatiladi), stanok skaneridan o'tsa esa `_QR_RE` dan yiqilib E002 "QR formati buzuq" degan qizil xato berardi. **BEYJIK (UUID) esa jimgina chetlab o'tiladi** (`_BADGE_RE` — yuqoridagi `ATX-`/`PK-` tekshiruvidan KEYIN, ish markazi va sessiya qorovullaridan OLDIN, 422 `{code: "BADGE"}`): operator smena ochish uchun beyjigini skanerlaganda agentning global klaviatura kuzatuvchisi uni ham ilib olardi va odatdagi yo'ldan o'tib E002 bilan rad etilardi — audit shovqini + terminal ekranida QIZIL banner va xato ovozi (prodda 9 marta o'lchandi). Endi log ham, WS xabari ham yo'q; yangi agent (v1.4.4+) buni umuman jo'natmaydi, serverdagi tekshiruv eski agentlar uchun; **BEKOR QILINGAN AGENT DARHOL UZILADI**: `regenerate`/`delete` Redisga `mes:agent:revoked:{id}` bayrog'ini qo'yadi (TTL 10 daq) va `last_seen_at` ni tozalaydi — `/ws/bridge` sikli bayroqni HAR iteratsiyada (~5 s) o'qiydi, panel esa darhol "Uzilgan" ko'rsatadi (ilgari revoke faqat 5 daqiqalik `touch_agent` da sezilardi: bekor qilingan token shu vaqt davomida chek olib chop etaverardi — 295 s repro bilan o'lchangan). `delete` navbatdagi cheklarni ham o'chiradi va nechtasi bekor qilinganini javobda aytadi; `pair` bayroqni tozalaydi. Bir ish markaziga ikkinchi agentni bog'lash 409 |
+ | GET | `/api/v1/bridge-agents/kdt-parts?file=[&order=]` | Agent tokeni (`Authorization: Bearer`) | AVTOMATIK ARRA (KDT): KDT ish fayli nomi (GibLab eksporti `{loyiha} {material}.xml`, yo'l bilan ham bo'ladi) bo'yicha buyurtma va detallar (`KdtPartsRead`). Buyurtma — `project_name` fayl nomining BOSHI bo'lgani (`_` = bo'shliq, katta-kichik harf farqsiz; bir nechtasi mos kelsa eng uzun nom, tenglikda eng oxirgi yuklangan; `CANCELLED` va o'chirilgan qidirilmaydi), topilmasa 404. Qolgan qism material: `Part.material_name` ga mos detallar qaytariladi, mosi bo'lmasa buyurtmaning `label_num` li hamma detali (`material_matched=false`). Har detal: `print_code` (= `Part.label_num` = KDT XML `<part print_code>`), `texture` (`Part.txt` — tekstura qulfi, tola `length` bo'ylab; KDT faylida bu belgi yo'q), o'lchamlar, `instances` (`qr_text`, `instance_no`, `printed`) va `next_qr` — cheki hali chiqmagan birinchi nusxa: stanok paneli KDT detalni kesganda shu QR'ni `/scan` ga `print_label=true` bilan yuboradi. Faqat o'qiydi, audit yozmaydi. `order` (ixtiyoriy) — buyurtma raqami (`B-2026-047`; MX kroy KDT fayliga `mebelix_order` qilib yozadi): berilsa buyurtma fayl nomi bilan emas, aniq raqam bilan topiladi (kirill loyiha nomi lotinlashganda ham), topilmasa 404 |
++| GET | `/api/v1/bridge-agents/crew` | Agent tokeni (`Authorization: Bearer`) | KDT PLAGINI (2026-12-16): shu stanokning ochiq brigadasi. Faqat o'qiydi — audit yo'q va **faollik HISOBLANMAYDI** (`touch_activity` chaqirilmaydi): plaginning davriy so'rovi harakatsizlik avto-yopishini (`close_idle_sessions`) o'chirib qo'ymasin. Plagin kesishni boshlashdan oldin tekshiradi: `asosiy` a'zo yo'q yoki `tig_blocked` — skan rad etiladi. Ish markazi — `agent.machine_id`; bog'lanmagan / ish markazi o'chirilgan / posti yo'q — 409 (o'zbekcha matn, `/scan` bilan bir xil). Javob `BridgeCrew`: `{machine_id, machine_name, post_code, members: [{session_id, employee_id, full_name, position, role, started_at, lead_session_id}], tig_blocked}` — `members` avval `asosiy`, keyin `yordamchi` (har biri ochilish tartibida); `role` = `asosiy` \| `yordamchi`; `tig_blocked` faqat ARRA da `true` bo'lishi mumkin (`arra_tig.holat`, E013). docs/09 §1.2 |
++| GET | `/api/v1/bridge-agents/helpers` | Agent tokeni (`Authorization: Bearer`) | KDT PLAGINI: yordamchi tanlash ro'yxati `[{employee_id, full_name, position}]` (`BridgeHelperOption`) — `/terminal/employees` qoidasi (faol, o'chirilmagan, `assigned_post_ids` da shu post), brigadada allaqachon borlar chiqarib tashlanadi, ism bo'yicha tartib. Lavozim (`position` — erkin matn) bo'yicha filtr YO'Q: ro'yxatni plagin ko'rsatadi, arrachi tanlaydi. Bog'lanmagan agent — 409 |
++| POST | `/api/v1/bridge-agents/session` | Agent tokeni (`Authorization: Bearer`) (+ rate limit: `LOGIN_RATE_LIMIT_*`, faqat noto'g'ri parol hisoblanadi) | Body `BridgeSessionStart` `{username?, password?, badge_id?}` — login+parol YOKI beyjik, aniq bittasi (aks holda 422). ARRACHI (`asosiy`) smenasini SHU stanokda ochadi, joriy brigadani ALMASHTIRADI (`open_badge_session(join=False)`). Login yo'li `/login/access-token` qoidalari bilan: `crud_users.authenticate`, nofaol va `is_system` hisob rad etiladi — har rad etishda rate limit hisobi va `auth/login_failed` audit («KDT plagini: …»), javob **422 `{code: "LOGIN", message}`** (401 emas — plagin uni agent tokeni xatosi bilan adashtirmasin); TOKEN BERILMAYDI. Hodim `employee.user_id` orqali; hodim yo'q / nofaol / postga biriktirilmagan — 422 E006. Beyjik yo'li — `badge_employee` (E006). Smena `user_id` — beyjik yo'li bilan bir xil `login._terminal_user` (shu ish markazining TERMINAL hisobi, bo'lmasa texnik post hisobi; yo'q — 409): monoblok va plagin BITTA brigadani ko'radi, monoblok TERMINAL hisobidan chiqish (logout) bu brigadani ham yopadi. Shu odam allaqachon `asosiy` bo'lsa hech narsa o'zgarmaydi (yordamchilari qoladi); `yordamchi` bo'lib turgan bo'lsa — brigada almashtiriladi va u `asosiy` bo'lib qayta ochiladi. Audit `sessions/started` (`meta.agent_id`, `role`), `touch_activity`, WS `session.started`. Javob — `BridgeCrew` |
++| POST | `/api/v1/bridge-agents/session/helper` | Agent tokeni (`Authorization: Bearer`) | Body `BridgeHelperAdd` `{employee_id}`. YORDAMCHI qo'shadi — parolsiz, arrachi ro'yxatdan tanlaydi. Ochiq `asosiy` smena SHART (yo'q — 409 «Avval arrachi smenani ochishi kerak…»); yangi smena `role=yordamchi`, `lead_session_id` = langar (`crew_anchor`) smenasi, `join=True` (brigada almashtirilmaydi). Hodim faol va postga biriktirilgan bo'lishi kerak (yo'q/nofaol — 404, boshqa post — 422 E006). Hodim allaqachon brigadada (har qanday rolda) — idempotent: hech narsa yozilmaydi. Yangi a'zoda audit `sessions/started` (`meta.lead_session_id`) va WS `session.started`. Javob — `BridgeCrew` |
++| POST | `/api/v1/bridge-agents/session/end` | Agent tokeni (`Authorization: Bearer`) | Body `BridgeSessionEnd` `{employee_id?}`. Smenani yopadi (`scanning.end_crew_sessions`, terminaldagi `/terminal/session/end` bilan umumiy): `employee_id` bilan — o'sha a'zo, u `asosiy` bo'lsa uning yordamchilari ham; usiz — shu stanokdagi BUTUN brigada. Har yopilgan smenaga audit `sessions/ended` (`meta.agent_id`) va WS `session.ended`. Yopiladigan smena bo'lmasa ham xato YO'Q (idempotent) — joriy `BridgeCrew` qaytadi |
+ 
+ **Ulanish kodi** (`new_pair_code()` — ochiq nom: chek qurilmalari ham AYNAN shu generator va `PAIR_TTL` dan foydalanadi, quyida `terminal_devices.py`): `_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"` — I/L/O/0/1 yo'q, telefonda aytganda adashtirmaydi. 31 belgi × 8 uzunlik (`_CODE_LEN = 8`) = 31⁸ ≈ 8.5·10¹¹ kombinatsiya, 15 daqiqalik oynada brute-force amalda imkonsiz.
+ 
+diff --git a/docs/04-backend-data.md b/docs/04-backend-data.md
+index 4d5321d9..a50ae937 100644
+--- a/docs/04-backend-data.md
++++ b/docs/04-backend-data.md
+@@ -285,7 +285,7 @@ Xona surati uchun yangi jadval qo'shilmagan: `OrderFile` qatori `kind=FileKind.D
+ 
+ | Model / jadval | Muhim ustunlar | Unikal/muhim indekslar |
+ |---|---|---|
+-| `WorkSession` | `employee_id` FK (index), `user_id` FK NULL (smenani ochgan hisob — ish markazining TERMINAL hisobi, post rolidagi texnik hisob yoki ishchining SHAXSIY hisobi), `machine_id` FK NULL, `post_id` FK, `status` (`SessionStatus`, index), `ended_at` | **Bitta ish markazida BIR NECHTA ochiq smena bo'lishi mumkin — brigada** (`crew_sessions`): ARRA da ikki kishi birga ishlaydi va detalni qaysi biri olganini bilishning iloji yo'q. Ilgari "bitta ish markazi = bitta smena" edi va ikkinchi kirish birinchisini jimgina yopib, undan keyingi hamma skan bitta odamga yozilardi. `Scan.session_id` LANGAR smenaga (brigadaning birinchisi) yoziladi; hisobotda esa skan TO'LIQ `scan.employee_id` ga yoziladi — smena oynasi bo'yicha brigadaga bo'lish (1/crew_size) `85d5833` da olib tashlangan (`reports.py`). Smena terminalda ochiladi (beyjik skani yoki ismni bosish) yoki ishchi parol bilan kirganda avtomatik (`login._open_shift_for`). Smenaning qat'iy MUDDATI YO'Q (ish jadvali tugashi bilan ham kesilmaydi — smena kechroq tugashi mumkin) — u «Chiqish» (`end_session`), logout (qurilma hisobida shu hisob ochgan brigada ham), o'sha ish markazidagi keyingi kirish (`open_badge_session` `join=False` da brigadani almashtiradi) yoki HARAKATSIZLIK bilan yopiladi: worker cron `close_idle_sessions` (§6) brigada `idle_logout_operator_minutes` davomida ish qilmasa uni yopadi, `ended_at` = oxirgi faollik. `created_at` = boshlanish vaqti |
++| `WorkSession` | `employee_id` FK (index), `user_id` FK NULL (smenani ochgan hisob — ish markazining TERMINAL hisobi, post rolidagi texnik hisob yoki ishchining SHAXSIY hisobi), `machine_id` FK NULL, `post_id` FK, `status` (`SessionStatus`, index), `ended_at`, `role` (`SessionRole`: `asosiy` \| `yordamchi`, NOT NULL, server_default `asosiy`), `lead_session_id` FK `work_session` NULL (yordamchi qaysi arrachi smenasiga yordam bergani) | **Bitta ish markazida BIR NECHTA ochiq smena bo'lishi mumkin — brigada** (`crew_sessions`): ARRA da ikki kishi birga ishlaydi va detalni qaysi biri olganini bilishning iloji yo'q. Ilgari "bitta ish markazi = bitta smena" edi va ikkinchi kirish birinchisini jimgina yopib, undan keyingi hamma skan bitta odamga yozilardi. `Scan.session_id` LANGAR smenaga (`scanning.crew_anchor` — brigadaning BIRINCHI `asosiy` smenasi; `yordamchi` hech qachon langar bo'lmaydi, faqat yordamchilar qolsa skan E005) yoziladi; hisobotda esa skan TO'LIQ `scan.employee_id` ga yoziladi — smena oynasi bo'yicha brigadaga bo'lish (1/crew_size) `85d5833` da olib tashlangan (`reports.py`). Smena terminalda ochiladi (beyjik skani yoki ismni bosish) yoki ishchi parol bilan kirganda avtomatik (`login._open_shift_for`). Smenaning qat'iy MUDDATI YO'Q (ish jadvali tugashi bilan ham kesilmaydi — smena kechroq tugashi mumkin) — u «Chiqish» (`end_session`), logout (qurilma hisobida shu hisob ochgan brigada ham), o'sha ish markazidagi keyingi kirish (`open_badge_session` `join=False` da brigadani almashtiradi) yoki HARAKATSIZLIK bilan yopiladi: worker cron `close_idle_sessions` (§6) brigada `idle_logout_operator_minutes` davomida ish qilmasa uni yopadi, `ended_at` = oxirgi faollik. `created_at` = boshlanish vaqti. **Rol (2026-12-16, `c4e9a7d21f60`)**: terminal, beyjik va parol yo'llari doim `asosiy` ochadi; `yordamchi` ni faqat KDT plagini ochadi (`/bridge-agents/session/helper`, arrachi tanlaydi, parolsiz) — skan unga yozilmaydi, smenasi (vaqt, ish markazi, post, `lead_session_id`) yordamchi KPI hisoboti uchun saqlanadi. `asosiy` smena yopilsa (`end_session`: «Chiqish», logout, `end_employee_sessions`) uning yordamchilari ham yopiladi; brigadani almashtirish va harakatsizlik cron'i esa butun brigadani yopadi. Batafsil docs/09 §1.2 |
+ | `Scan` | `order_id`/`part_id`/`instance_id`/`route_id`/`post_id` FK, `machine_id` FK NULL, `employee_id` FK (index), `session_id` FK (index), `client_event_id(64)`, `is_cancelled`, `cancelled_at`, `parent_scan_id` FK NULL → `scan.id` (index), `defect_id` FK NULL → `part_defect.id` (`use_alter`, aylanma FK) | `parent_scan_id` — YIG'MA BUYUM: asosiy detal skani biriktirilgan mayda detallarga ham skan yozadi, hosila qatorlar shu ustun orqali bog'lanadi va bekor qilinganda birga bekor bo'ladi (`c9d4e2f81a70`). UNIQUE `ix_scan_client_event_id` (idempotentlik — network replay rad etiladi); `ix_scan_order_post`; PARTIAL `ix_scan_instance_post` (`WHERE NOT is_cancelled`); `ix_scan_instance_route` (`instance_id`, `route_id`) — skan hisobi QADAM bo'yicha sanaladi (`scanning._scans_done_map`, issiq yo'l, `d5a1c93b70e2`); `ix_scan_created_at` — dashboard "bugungi skanlar" so'rovi uchun (`a7d3f1c48b26`). Bekor qilingan skan auditda qoladi, hisoblagich qayta oshiriladi. `defect_id` — brak TASDIG'I bekor qilgan skan (`defects.reopen_from_step`, hosilalari ham): OEE uni ish sifatida sanaydi, «brak emas» deyilsa ham belgi qoladi (`c6d2e8f41a07`, docs/12 §4.17) |
+ 
+ #### 1.4.2 `bridge_agent` — har printerga o'z tokeni (pairing)
+@@ -652,6 +652,7 @@ va 7 yetim ustun**; hammasi `migrations/env.py` dagi
+ | — | `76614dd811dd` | `76614dd811dd_saralash_posti_stelyaj_va_yacheykalar_.py` | **`stellaj`** va **`stellaj_cell`** jadvallari + **SARALASH posti** qatori (`order_index` 8; UPAKOVKA va TMO bir pog'ona pastga suriladi). Kelishuv K4/K5: qadoqlashdan oldingi saralash bosqichi, javon va yacheykalar |
+ | — | `9a961fbfe963` | `9a961fbfe963_nusxaning_saralangan_payti_k4.py` | **`part_instance.saralash_at`** — nusxa yacheykaga qo'yilgan payt (hisob uchun; skanning o'zi `scan` da) |
+ | — | `1b7272bb494e` | `1b7272bb494e_saralashda_nusxa_qaysi_pochkaga_.py` | **`part_instance.saralash_pachka_id`** (FK `pachka`) — K9: detal saralashda qaysi pochkaga qo'yilgan. Reja qayta tasdiqlansa, pochkasi o'zgargan detal ESKI yacheykada qoladi va ekranda boshqa rangda miltillaydi |
++| — | `c4e9a7d21f60` | `c4e9a7d21f60_work_session_role.py` | **`work_session.role`** String(30) NOT NULL, server_default `'asosiy'` (eski qatorlar `asosiy` — langar tanlovi ular uchun o'zgarmaydi) va **`work_session.lead_session_id`** (FK `fk_work_session_lead_session` → `work_session.id`, NULL) — KDT plaginidagi arrachi/yordamchi brigadasi (docs/09 §1.2) |
+ | — | `494fd71cf956` | `494fd71cf956_post_tartibi_saralash_dumni_qayta_.py` | Post `order_index` dumi QAYTA HISOBLANADI (saralash → qadoqlash → TMO). `76614dd811dd` SARALASH ni qat'iy 8 bilan qo'shgan edi va DEVDA u BOYOQ bilan to'qnashdi (u yerda PAZ o'rni bo'sh qolgani uchun tartib boshqacha). Migratsiya idempotent |
+ | — | `e2b7c04f91a8` | `e2b7c04f91a8_buyurtma_texnolog.py` | **`order.texnolog_id`** (FK `user`, indeks) — buyurtma qaysi texnologga yo'naltirilgan: menejer yaratishda tanlaydi (faol texnolog bo'lsa majburiy), almashtirish menejer yoki direktorda. Eski buyurtmalarda bo'sh |
+ | — | `d94a1c7e05b3` | `d94a1c7e05b3_arra_tig_resursi.py` | **`machine.tig_metr`** + yangi **`arra_kesim`** (andoza bo'yicha kesilgan listlar) va **`arra_tig`** (almashtirish tarixi) — arra tig'ining resursi, docs/12 §4.27 |
+@@ -768,7 +769,7 @@ to'g'ri) va smenani ochgan hisobning brauzerdagi harakati (Redis `mes:activity:u
+ `services/activity.py`). `idle_logout_operator_minutes` dan eski bo'lsa smenalar `ENDED`, `ended_at` =
+ oxirgi faollik (yopilgan payt emas), audit `sessions/ended` («Harakatsizlik: N daqiqa ish bo'lmadi»,
+ `user_id` yo'q) va WS `session.ended` (worker `ws_manager.redis` ga o'z Redis ulanishini beradi — WS
+-mijozlari API protsessida). Natija `closed:{n}`. Ish jadvali ATAYLAB hisobga olinmaydi. Oldingi holat:
++mijozlari API protsessida). Natija `closed:{n}`. Brigada BUTUNICHA yopiladi — KDT yordamchilari (`role=yordamchi`) ham arrachi bilan birga ketadi; yordamchining smenasida skan bo'lmaydi, ya'ni faolligi arrachining skanlaridan sanaladi. Ish jadvali ATAYLAB hisobga olinmaydi. Oldingi holat:
+ smena muddatsiz edi va Prisadka smenasi 2026-09-05 dan ochiq turib qolgan.
+ 
+ **Cron `sync_downtimes(ctx)`** — har `DOWNTIME_SWEEP_MINUTES` (5) daqiqada. So'nggi `SYNC_WINDOW` (12 soat)
+diff --git a/docs/09-mes-domain.md b/docs/09-mes-domain.md
+index a0912f5c..4d2fe895 100644
+--- a/docs/09-mes-domain.md
++++ b/docs/09-mes-domain.md
+@@ -70,6 +70,32 @@ xomashyo ombori ham bor (2026-09-25 dan uning katalogi MESda — «Mahsulotlar o
+ yo'qoladi. Boshqa tizimning ombori haqida yozilganda kimniki ekani
+ aytiladi ("GibLab ombori") — 10-giblab-reference.md dagidek.
+ 
++### 1.2 KDT arrasi: arrachi va yordamchi (brigada rollari, 2026-12-16)
++
++KDT avtomatik arrasining kompyuterida MebeliX plagini ishlaydi va u bridge-agent tokeni bilan
++(`Authorization: Bearer`, ish markazi — `bridge_agent.machine_id`) smenani o'zi boshqaradi
++(endpointlar — docs/03, `/bridge-agents/crew|helpers|session|session/helper|session/end`).
++
++- **Arrachi** (`work_session.role = asosiy`) plaginda O'Z login+paroli (yoki beyjik QR) bilan
++  kiradi — `/login` qoidalari (rate limit, `auth/login_failed` audit, `is_system` rad), lekin
++  token berilmaydi. Kirish shu stanok brigadasini ALMASHTIRADI (terminaldagi `join=false`).
++- **Yordamchi** (`role = yordamchi`) KIRMAYDI va paroli yo'q: arrachi uni ro'yxatdan
++  (postga biriktirilgan faol hodimlar) tanlaydi. Smena `lead_session_id` = arrachi smenasi
++  bilan ochiladi. Ochiq arrachi bo'lmasa yordamchi qo'shilmaydi (409).
++- **Skan doim arrachiga**: langar = brigadaning birinchi `asosiy` smenasi (`scanning.crew_anchor`,
++  `active_session`, to'xtash sababi ham). Yordamchi HECH QACHON langar bo'lmaydi — faqat
++  yordamchilar qolsa skan E005 («Aktiv smena yo'q») bilan rad etiladi. Ilgari langar shunchaki
++  birinchi ochilgan smena edi: yordamchi birinchi kirsa ish unga yozilardi.
++- **Yopilish**: arrachi smenasi yopilsa (plagindan, terminal chipidan, logout, hodim nofaol
++  qilinganda) uning yordamchilari ham yopiladi (`scanning.end_session`); brigadani almashtirish
++  va harakatsizlik cron'i (`close_idle_sessions`) butun brigadani yopadi.
++- **Eski ma'lumot**: migratsiya `c4e9a7d21f60` gacha bo'lgan va terminal/beyjik/parol bilan
++  ochilgan hamma smena `asosiy` — ular uchun xulq aynan avvalgidek (`crew_anchor` = `crew[0]`).
++- **Yordamchi KPI/ish haqi** — alohida hisobot (moliya/HR, keyingi ish). Unga kerakli ma'lumot
++  shu yerda: `work_session` (`role`, `created_at`..`ended_at`, `machine_id`, `post_id`,
++  `lead_session_id`) — yordamchi qaysi arrachi bilan, qayerda va qancha vaqt ishlagani. Skan va
++  ishbay hisob (`reports.py`, `tannarx`) o'zgarmagan — ular `scan.employee_id` (arrachi) bo'yicha.
++
+ ## 2. GibLab parser (`app/services/giblab/`)
+ 
+ | Fayl | Vazifa |

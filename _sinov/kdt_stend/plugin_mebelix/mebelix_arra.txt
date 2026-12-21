@@ -1,0 +1,5 @@
+AsosiyM=19
+PodrezkaM=19
+JamiIshSoniya=6
+AsosiyAlmashgan=2026-12-16T12:02:10
+PodrezkaAlmashgan=2026-12-16T12:02:10

@@ -1,0 +1,343 @@
+// MebeliX qo'shimcha — KDT plagini (MebeliX mulki).
+// KDT ning `IProcessCallback` hodisalarini oladi. Joyi: <KDT>\plugin\MebeliX\ — uni MebeliX yuklovchisi
+// (../yuklovchi, 0_MebelixBoot.dll ishga tushiradi) yuklab, KDT ning ProcessCallbackManager iga ulaydi.
+// PanelSaw.Base havolasi build.cmd da Culture=uz qilinadi (KDT xotirasidagi nusxaga bog'lanish uchun).
+// KDT fayllari, sozlamalari va bazasi O'ZGARTIRILMAYDI;
+// barcha qo'shimchalar KDT ishlayotgan paytda uning oynasi ichida ko'rinadi va KDT yopilganda o'zi to'xtaydi.
+//
+// Qo'shimchalar:
+//  1. Kesish xaritasida MebeliX ranglari va arraga tiqish tomoni ko'rsatkichi (Qatlam.cs).
+//  2. Prijim bosimi: rele -> klapan -> 2 regulyator, avto qoida bo'yicha (Bosim.cs).
+//  3. MES: kesilgan detal skani va MES cheki (MesKlient.cs) — faqat arrachi MES ga kirgan bo'lsa (Smena.cs).
+//     Stanokdagi har ish (MES siz ham) jurnalga yoziladi va arrachi kirgach MES ga ketadi (Hisob.cs).
+//     MES siz yoki begona fayl detaliga chekni plagin o'zi chiqaradi, QR'i jurnalga yoziladi (Chek.cs, ChekLokal=1).
+//  4. KDT asboblar paneliga "MebeliX" tugmasi va sozlamalar oynasi (Oyna.cs).
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Reflection;
+using System.Text;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Forms;
+using PanelSaw.Base;
+
+[assembly: AssemblyTitle("MebeliX qo'shimcha — KDT uchun")]
+[assembly: AssemblyDescription("MebeliX qo'shimcha (MebeliX mulki): kesish xaritasida MebeliX ranglari va arraga tiqish tomoni ko'rsatkichi, prijim bosimini avtomatik almashtirish (USB rele), kesilgan detalni MebeliX MES ga yozish va MES chekini chiqarish, KDT oynasida \"MebeliX\" sozlamalar tugmasi. KDT dasturi va uning fayllari o'zgartirilmaydi.")]
+[assembly: AssemblyCompany("MebeliX")]
+[assembly: AssemblyProduct("MebeliX qo'shimcha")]
+[assembly: AssemblyCopyright("MebeliX")]
+[assembly: AssemblyVersion("0.2.0.0")]
+[assembly: AssemblyFileVersion("0.2.0.0")]
+
+namespace Mebelix.KdtQoshimcha
+{
+    public class Plagin : IProcessCallback
+    {
+        public const string Versiya = "0.2.0";
+        public static Plagin Joriy;
+
+        public readonly Sozlama Soz;
+        public readonly string KdtPapka;
+        public Bosim Bosim;
+        public MesKlient Mes;
+        public Qatlam Qatlam;
+        public Smena Smena;
+        public Arra Arra;
+        public Hisob Hisob;
+        public IshNavbati Ishlar;
+        public Chek Cheklar;
+        public NusxaKesh Nusxa;
+        Oyna oyna;
+        System.Threading.Timer kutish;
+
+        readonly object qulf = new object();
+        readonly List<BoardInfo> listlar = new List<BoardInfo>();          // OnLargeBoardStarted dan
+        readonly List<MiddleBoard> polosalar = new List<MiddleBoard>();    // hozir kesilayotganlar
+        public string IshFayli = "";
+        public string Holat = "";
+
+        public Plagin()
+        {
+            try
+            {
+                KdtPapka = AppDomain.CurrentDomain.BaseDirectory;
+                Jurnal.Papka = Path.Combine(KdtPapka, "Log", "MebeliX");          // birinchi — keyingi xatolar ham jurnalga tushsin
+                // Yuklovchi plaginni LoadFrom bilan yuklaydi (Location bor). Xotiradan yuklansa Location bo'sh bo'ladi va
+                // .NET Framework da Path.GetDirectoryName("") istisno beradi — shuning uchun standart papka olinadi.
+                string dll = Assembly.GetExecutingAssembly().Location;
+                string papka = string.IsNullOrEmpty(dll) ? Path.Combine(KdtPapka, "plugin", "MebeliX") : Path.GetDirectoryName(dll);
+                Soz = Sozlama.Yukla(papka);
+                Jurnal.Yoz("MebeliX qo'shimcha " + Versiya + " yuklandi: " + dll);
+                Joriy = this;
+                if (!Soz.Yoqilgan) { Jurnal.Yoz("Sozlamada o'chirilgan (Yoqilgan=0)"); return; }
+                IshFayli = OxirgiImport();
+                Bosim = new Bosim(Soz, KdtPlcPorti());
+                Bosim.EkranOzgardi = EkrandanOrgan;
+                string malumot = Path.Combine(papka, "malumot");        // MebeliX ma'lumoti KDT papkasida (Log tozalanishidan xoli)
+                Mes = new MesKlient(Soz, malumot);
+                Nusxa = new NusxaKesh(malumot);
+                Mes.Nusxa = Nusxa;
+                Cheklar = new Chek(Soz);
+                Hisob = new Hisob(this, malumot);
+                Ishlar = new IshNavbati(this, papka);
+                Mes.DavriyIsh = () => { Hisob.Yubor(); Ishlar.Davriy(); KunlikTozala(); };
+                Smena = new Smena(this);
+                Arra = new Arra(this, papka);
+                // KDT asosiy oynasi paydo bo'lishini kutamiz (plagin oyna yaratilishidan oldin yuklanishi mumkin)
+                kutish = new System.Threading.Timer(_ => OynaniKut(), null, 1500, 2000);
+            }
+            catch (Exception x) { Jurnal.Yoz("Plagin ishga tushmadi: " + x); }
+        }
+
+        DateTime tozalandi = DateTime.Now;
+        /// <summary>Kuniga bir marta: 1 oydan eski MebeliX ma'lumotlari (yuborilganlari) va ish fayllari o'chiriladi.</summary>
+        void KunlikTozala()
+        {
+            if ((DateTime.Now - tozalandi).TotalHours < 24) return;
+            tozalandi = DateTime.Now;
+            if (Hisob != null) Hisob.Tozala();
+            if (Ishlar != null) Ishlar.Tozala();
+            if (Nusxa != null) Nusxa.Tozala();
+        }
+
+        void OynaniKut()
+        {
+            // Formalar faqat KDT ning UI oqimida ko'riladi (fon oqimidan Form.Text — KDT oynasiga sinxron xabar, OpenForms esa
+            // o'zgarib turadi): istalgan ochiq formaga BeginInvoke, qidiruv o'sha yerda.
+            try
+            {
+                Form har = null;
+                try { if (Application.OpenForms.Count > 0) har = Application.OpenForms[0]; } catch { }
+                if (har == null || har.IsDisposed || !har.IsHandleCreated) return;
+                har.BeginInvoke(new Action(() =>
+                {
+                    try
+                    {
+                        Form f = null;
+                        foreach (Form x in Application.OpenForms) if (x.Name == "OperationForm" || x.Text.StartsWith("KDT_PreSize")) { f = x; break; }
+                        if (f == null || !f.IsHandleCreated) return;
+                        if (Qatlam == null) { Qatlam = new Qatlam(Soz, this); oyna = new Oyna(this, f); }
+                        Qatlam.Izla(f);                          // sahifalar keyin yaratilishi mumkin — har safar yangilarini qidiradi
+                        oyna.Yangila();
+                        if (kutish != null) kutish.Change(5000, 5000);
+                    }
+                    catch (Exception x) { Jurnal.Yoz("UI ulash: " + x); }
+                }));
+            }
+            catch (Exception x) { Jurnal.Yoz("OynaniKut: " + x.Message); }
+        }
+
+        // ------------------------------------------------------------------ KDT hodisalari (Task.Run oqimlaridan)
+        // KDT va MebeliX teng: plagin ulanishidan oldin _callback da turgan KDT obyekti (odatda KDT ning o'z bo'sh
+        // EmptyCallback i, yoki boshqa plagin) saqlanadi va har hodisa AVVAL unga, keyin MebeliX ga beriladi.
+        /// <summary>Yuklovchi qo'yadi: ulanishdan oldin KDT ning _callback idagi obyekt.</summary>
+        public IProcessCallback Oldingi;
+
+        void Hodisa(Action<IProcessCallback> kdtniki, string nom, Action bizniki)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo xato = null;
+            var c = Oldingi;
+            if (c != null && !ReferenceEquals(c, this))
+                try { kdtniki(c); } catch (Exception x) { xato = System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(x); }
+            Xavfsiz(nom, bizniki);
+            if (xato != null) xato.Throw();      // KDT obyektining xatosi KDT ga avvalgidek qaytadi (KDT o'zi jurnalga yozadi)
+        }
+
+        public void OnLargeBoardStarted(List<BoardInfo> boardInfoList)
+        {
+            Hodisa(c => c.OnLargeBoardStarted(boardInfoList), "LargeBoardStarted", () =>
+            {
+                lock (qulf) { listlar.Clear(); if (boardInfoList != null) listlar.AddRange(boardInfoList); }
+                var b = boardInfoList == null ? null : boardInfoList.FirstOrDefault(x => x != null && x.CompleteBoard != null);
+                if (b != null)
+                {
+                    var cb = b.CompleteBoard;
+                    string f = Fayl(cb.folderName, cb.fileName);
+                    if (f.Length > 0) IshFayli = f;
+                    if (Bosim != null) Bosim.List(cb.material, cb.thickness);
+                    if (Hisob != null) Hisob.List(cb, IshXml.Ol(IshFayli));
+                    Holat = "List: " + cb.material + " " + cb.length + "x" + cb.width + "x" + cb.thickness;
+                }
+                Yangila();
+            });
+        }
+
+        public void OnLargeBoardFinished(List<BoardInfo> boardInfoList)
+        {
+            Hodisa(c => c.OnLargeBoardFinished(boardInfoList), "LargeBoardFinished", () =>
+            {
+                lock (qulf) polosalar.Clear();
+                var b = boardInfoList == null ? null : boardInfoList.FirstOrDefault(x => x != null && x.CompleteBoard != null);
+                if (Hisob != null) Hisob.ListTugadi(b != null ? b.CompleteBoard : null);
+                Yangila();
+            });
+        }
+
+        public void OnProcessStarted(List<MiddleBoard> middleBoardList)
+        {
+            Hodisa(c => c.OnProcessStarted(middleBoardList), "ProcessStarted", () =>
+            {
+                lock (qulf) { polosalar.Clear(); if (middleBoardList != null) polosalar.AddRange(middleBoardList.Where(m => m != null)); }
+                var m0 = middleBoardList == null ? null : middleBoardList.FirstOrDefault(m => m != null);
+                if (m0 != null)
+                {
+                    kutilayotgan = m0; kutilganVaqt = DateTime.Now; boshdagiEkran = Bosim != null ? Bosim.OxirgiEkran : 0;
+                    // balka ostidagi o'lcham asosan KDT ekranidagi "Ширина обработки" dan olinadi (Oyna.cs, har 300 ms);
+                    // u maydon topilmasa — polosaning balka bo'ylab o'lchami (juft qatlam: uzunlik, toq: en)
+                    Jurnal.Yoz("Polosa: layer " + m0.layer + " en " + m0.width + " uzunlik " + m0.length);
+                    var o = oyna;
+                    if (Bosim != null && (o == null || !o.EniMaydoniBor)) Bosim.PolosaTaxmin(BalkaEni(m0));
+                }
+                Yangila();
+            });
+        }
+
+        public void OnMiddleBoardFinished(List<MiddleBoard> middleBoardList)
+        {
+            Hodisa(c => c.OnMiddleBoardFinished(middleBoardList), "MiddleBoardFinished", () =>
+            {
+                lock (qulf) { if (middleBoardList != null) foreach (var m in middleBoardList) polosalar.Remove(m); }
+                // bosim: keyingi polosa uchun oldindan (balka tushishidan oldin)
+                var o = oyna; var q = Qatlam;
+                if (o != null && q != null && Bosim != null)
+                    o.UIda(() =>
+                    {
+                        try
+                        {
+                            var mb = q.KeyingiPolosa();
+                            if (mb != null) Bosim.Oldindan(BalkaEni(mb));
+                            else Jurnal.Yoz("Keyingi polosa aniqlanmadi — bosim ekrandagi qiymat bilan almashadi");
+                        }
+                        catch (Exception x) { Jurnal.Yoz("Oldindan: " + x.Message); }
+                    });
+                Yangila();
+            });
+        }
+
+        // --- balka ostidagi o'lcham: polosaning qaysi tomoni? Juft/toq qatlam uchun stanokda o'rganiladi
+        //     (polosa boshlanganda ekrandagi "Ширина обработки" bilan solishtiriladi). Boshlang'ich taxmin — en (width).
+        readonly bool[] uzunlikMi = new bool[2];      // [qatlam % 2]
+        MiddleBoard kutilayotgan; DateTime kutilganVaqt; double boshdagiEkran;
+
+        public double BalkaEni(MiddleBoard mb) { return uzunlikMi[mb.layer % 2] ? mb.length : mb.width; }
+
+        void EkrandanOrgan(double ekran)
+        {
+            var mb = kutilayotgan;
+            if (mb == null || (DateTime.Now - kutilganVaqt).TotalSeconds > 8) return;
+            if (boshdagiEkran <= 0 || Math.Abs(ekran - boshdagiEkran) < 0.01) return;   // faqat polosa boshlangandan keyingi HAQIQIY o'zgarish
+            kutilayotgan = null;
+            int i = mb.layer % 2;
+            if (Math.Abs(ekran - mb.width) < 1) uzunlikMi[i] = false;
+            else if (Math.Abs(ekran - mb.length) < 1) uzunlikMi[i] = true;
+            else { Jurnal.Yoz("O'rganish: ekran " + ekran + " polosa o'lchamlariga mos emas (en " + mb.width + ", uzunlik " + mb.length + ", qatlam " + mb.layer + ")"); return; }
+            Jurnal.Yoz("O'rganildi: qatlam " + mb.layer + " — balka ostida " + (uzunlikMi[i] ? "uzunlik" : "en") + " (" + ekran + ")");
+        }
+
+        public void OnFinishedProductCut(List<TargetBoard> targetBoardList)
+        {
+            Hodisa(c => c.OnFinishedProductCut(targetBoardList), "FinishedProductCut", () =>
+            {
+                if (targetBoardList == null || Mes == null) return;
+                var ish = IshXml.Ol(IshFayli);
+                CompleteBoard cb;
+                lock (qulf) cb = listlar.Select(x => x == null ? null : x.CompleteBoard).FirstOrDefault(x => x != null);
+                foreach (var tb in targetBoardList)
+                {
+                    if (tb == null || tb.isOffcuts) continue;
+                    var xd = ish.Detal(tb.id);
+                    int label = 0; string buyurtma = "";
+                    bool mesniki = xd != null && (xd.Label > 0 || ish.BuyurtmaUmumiy.Length > 0);
+                    if (mesniki)
+                    {
+                        if (xd.Label > 0) label = xd.Label;
+                        else if (tb.thirdPartyPrint != null) int.TryParse(tb.thirdPartyPrint.printCode, out label);
+                        ish.Buyurtma.TryGetValue(xd.Panel, out buyurtma);
+                        buyurtma = string.IsNullOrEmpty(buyurtma) ? ish.BuyurtmaUmumiy : buyurtma;
+                    }
+                    // skan (= ish haqi) faqat arrachi MES ga kirgan bo'lsa; aks holda detal faqat ish jurnaliga yoziladi
+                    bool skan = mesniki && label > 0 && Mes.Faol && Soz.MesYoqilgan;
+                    if (skan) Mes.DetalKesildi(IshFayli, label, buyurtma);
+                    else if (!mesniki) Jurnal.Yoz("Detal " + tb.id + ": MES ga tegishli emas" + (Soz.ChekLokal ? " — chek stanokda" : ""));
+                    else if (!Mes.Faol && Soz.MesYoqilgan) Jurnal.Yoz("Detal " + tb.id + " (label " + label + "): arrachi MES ga kirmagan — skan yo'q, ish jurnaliga yozildi");
+                    // Qolgan HAMMA detalga chek stanokda (egasi 2026-12-17): MES detali bo'lsa MES nusxasi QR'i (keshdan), aks holda MXKDT:<id>
+                    string yid = Guid.NewGuid().ToString("N"), chekQr = null, ism = "";
+                    bool lokal = !skan && Soz.MesYoqilgan && Soz.ChekLokal && Cheklar != null;
+                    if (lokal)
+                    {
+                        if (mesniki && label > 0 && Nusxa != null) chekQr = Nusxa.Tanla(IshFayli, buyurtma, label);
+                        if (chekQr == null) chekQr = Chek.Prefiks + yid;
+                        var a = Mes.Faol && Smena != null ? Smena.Arrachi : null;
+                        if (a != null) ism = a.Ism;
+                    }
+                    string mat = cb != null ? cb.material : ""; double qal = cb != null ? cb.thickness : 0;
+                    long seq = Hisob != null ? Hisob.Detal(tb, IshFayli, label, buyurtma, skan, mat, qal, yid, chekQr, ism) : 0;
+                    if (lokal)
+                        Cheklar.Chiqar(new ChekMalumot
+                        {
+                            Qr = chekQr, YozuvId = yid, Seq = seq, Vaqt = DateTime.Now, Stanok = Soz.StanokNomi,
+                            Uzunlik = tb.length, Eni = tb.width, Material = mat ?? "", Qalinlik = qal,
+                            Fayl = Path.GetFileName(IshFayli ?? ""), Buyurtma = buyurtma ?? "", Label = label, Arrachi = ism,
+                            Mesniki = mesniki, MesSiz = !Mes.Faol,
+                        });
+                }
+            });
+        }
+
+        public void OnStatusChanged(MachineStatus status) { Hodisa(c => c.OnStatusChanged(status), "StatusChanged", () => { Holat = "Stanok: " + status; if (Arra != null) Arra.Holat(status); Yangila(); }); }
+
+        void Xavfsiz(string nom, Action a)
+        {
+            if (Soz == null || !Soz.Yoqilgan) return;
+            try { a(); } catch (Exception x) { Jurnal.Yoz(nom + ": " + x); }
+        }
+
+        void Yangila()
+        {
+            var q = Qatlam; var o = oyna;
+            if (o == null) return;
+            try { o.UIda(() => { if (q != null) q.HammasiniYangila(); o.Yangila(); }); } catch { }
+        }
+
+        // ------------------------------------------------------------------ Qatlam uchun
+        public List<BoardInfo> MalumListlar() { lock (qulf) return new List<BoardInfo>(listlar); }
+        public List<MiddleBoard> KesilayotganPolosalar() { lock (qulf) return new List<MiddleBoard>(polosalar); }
+
+        // ------------------------------------------------------------------ yordamchilar
+        static string Fayl(string papka, string nom)
+        {
+            if (string.IsNullOrEmpty(nom)) return "";
+            if (Path.IsPathRooted(nom)) return nom;
+            return string.IsNullOrEmpty(papka) ? nom : Path.Combine(papka, nom);
+        }
+
+        /// <summary>KDT oxirgi import qilgan fayl (Config\sawconfig.db dagi LastImportFileName) — faqat o'qish.</summary>
+        string OxirgiImport()
+        {
+            var b = OqiBayt(Path.Combine(KdtPapka, "Config", "sawconfig.db"));
+            var m = Regex.Match(b, @"LastImportFileName([A-Za-z]:\\[^\x00-\x1F]*?\.xml)", RegexOptions.IgnoreCase);
+            return m.Success ? m.Groups[1].Value : "";
+        }
+
+        string KdtPlcPorti()
+        {
+            var m = Regex.Match(OqiBayt(Path.Combine(KdtPapka, "Config", "sawconfig.db")), @"SerialPortName(COM\d+)", RegexOptions.IgnoreCase);
+            return m.Success ? m.Groups[1].Value : "COM2";
+        }
+
+        static string OqiBayt(string f)
+        {
+            try
+            {
+                using (var s = new FileStream(f, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                {
+                    var b = new byte[s.Length]; int n = 0; while (n < b.Length) { int k = s.Read(b, n, b.Length - n); if (k <= 0) break; n += k; }
+                    return Encoding.UTF8.GetString(b);
+                }
+            }
+            catch { return ""; }
+        }
+    }
+}

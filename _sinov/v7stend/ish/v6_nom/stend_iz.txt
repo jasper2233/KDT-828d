@@ -1,0 +1,11 @@
+09:55:18.790 xotiradagi PanelSaw.Base: Location=''
+09:55:19.515 KDT LoadPlugins dan keyin _callback = PanelSaw.Base.ProcessCallbackManager+EmptyCallback
+09:55:19.517 V6: PanelSaw.Base: Location=''
+09:55:19.520 V6: Plugin yuklandi: 48 tur
+09:55:19.524 V6: MUVAFFAQIYAT: _callback o'rnatildi — MebeliX plagin faol!
+09:55:19.524 YAKUN: _callback = Mebelix.KdtQoshimcha.Plagin [Mebelix.KdtQoshimcha, Version=0.1.0.0, Culture=neutral, PublicKeyToken=null]
+09:55:19.529 Jarayondagi PanelSaw.Base nusxalari: ''
+09:55:19.530 Plagin sozlamasi (Soz): NULL — plagin ishlamaydi
+09:55:21.048 KDT NotifyStatusChanged(Processing) -> MebeliX plagini Holat = ''
+09:55:21.048 (stend: oyna yopilmoqda)
+09:55:21.080 (stend: UI oqimi tugadi)

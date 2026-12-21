@@ -1,0 +1,121 @@
+--- orig/Qatlam.cs	2026-12-20 21:55:48
++++ yangi/Qatlam.cs	2026-12-20 21:55:58
+@@ -431,7 +431,7 @@
+                     if (birinchi) matritsa[b] = g.Transform.Clone();
+                     if (!q.soz.RangYoqilgan) return;
+                     if (birinchi) { try { ListFoni(g, b); } catch (Exception x) { XatoBirMarta("List foni: " + x.Message); } }
+-                    if (Kesilyapti(b, tb)) return;                            // kesilyapti — KDT sarig'i
++                    if (Kesilyapti(b, tb)) { Sariqni(b, tb); return; }         // kesilyapti — KDT sarig'i
+                     float s = g.Transform.Elements[0]; if (s <= 0) return;
+                     var ishX = ListIshi(b);
+                     var xd = Topish(tb, b, ishX);
+@@ -626,6 +626,20 @@
+                 }
+                 Jurnal.Yoz("KDT o'lcham yozuvi: " + (olchamM != null ? t.Name + "." + olchamM.Name : "topilmadi (" + nomzod + " nomzod) — bo'yalgan detal o'lchamini plagin yozadi"));
+                 return olchamM;
++            }
++
++            /// <summary>Detal SARIQ bo'ldi (KDT uni hozir kesyapti) — plaginga bir marta xabar (Plagin.SariqDetal).
++            /// `h.Count` — shu listda ayni paytda sariq turgan detallar soni: 1 bo'lsa aynan shu detal kesilyapti.</summary>
++            void Sariqni(BoardInfo b, TargetBoard tb)
++            {
++                if (tb.machined || q.plagin == null) return;
++                try
++                {
++                    Hashtable h; kesishIdlari.TryGetValue(b, out h);
++                    var ishX = ListIshi(b);
++                    q.plagin.SariqDetal(tb, Topish(tb, b, ishX), ishX, h != null ? h.Count : 0);
++                }
++                catch (Exception x) { XatoBirMarta("Sariq: " + (x.InnerException ?? x).Message); }
+             }
+ 
+             bool Kesilyapti(BoardInfo b, TargetBoard tb)
+--- orig/Plagin.cs	2026-12-20 21:55:48
++++ yangi/Plagin.cs	2026-12-20 22:23:41
+@@ -28,14 +28,14 @@
+ [assembly: AssemblyCompany("MebeliX")]
+ [assembly: AssemblyProduct("MebeliX qo'shimcha")]
+ [assembly: AssemblyCopyright("MebeliX")]
+-[assembly: AssemblyVersion("0.2.7.0")]
+-[assembly: AssemblyFileVersion("0.2.7.0")]
++[assembly: AssemblyVersion("0.2.8.0")]
++[assembly: AssemblyFileVersion("0.2.8.0")]
+ 
+ namespace Mebelix.KdtQoshimcha
+ {
+     public class Plagin : IProcessCallback
+     {
+-        public const string Versiya = "0.2.7";
++        public const string Versiya = "0.2.8";
+         public static Plagin Joriy;
+ 
+         public readonly Sozlama Soz;
+@@ -77,6 +77,8 @@
+         readonly object qulf = new object();
+         readonly List<BoardInfo> listlar = new List<BoardInfo>();          // OnLargeBoardStarted dan
+         readonly List<MiddleBoard> polosalar = new List<MiddleBoard>();    // hozir kesilayotganlar
++        readonly HashSet<string> sariqlar = new HashSet<string>();        // shu listda `sariq` yozilgan detallar
++        readonly HashSet<string> sariqSkan = new HashSet<string>();        // skani SARIQ paytida yuborilganlar
+         public string IshFayli = "";
+         public string Holat = "";
+ 
+@@ -190,7 +192,7 @@
+         {
+             Hodisa(c => c.OnLargeBoardFinished(boardInfoList), "LargeBoardFinished", () =>
+             {
+-                lock (qulf) polosalar.Clear();
++                lock (qulf) { polosalar.Clear(); sariqlar.Clear(); sariqSkan.Clear(); }
+                 var b = boardInfoList == null ? null : boardInfoList.FirstOrDefault(x => x != null && x.CompleteBoard != null);
+                 if (Hisob != null) Hisob.ListTugadi(b != null ? b.CompleteBoard : null);
+                 // omborga qoladigan qoldiqlar cheki — kerakli detallar kesib bo'lingach, list oxirida (egasi 18.12). KDT da har
+@@ -320,6 +322,38 @@
+             Jurnal.Yoz("O'rganildi: qatlam " + mb.layer + " — balka ostida " + (uzunlikMi[i] ? "uzunlik" : "en") + " (" + ekran + ")");
+         }
+ 
++        /// <summary>KDT xaritada detal SARIQ bo'ldi (kesilyapti) — ish jurnaliga bir marta `sariq` yozuvi (Qatlam chaqiradi, xarita
++        /// chizilganda). Yashil (OnFinishedProductCut) dan oldin keladi; `sariq_soni` = 1 bo'lsa aynan shu bitta detal kesilyapti.</summary>
++        public void SariqDetal(TargetBoard tb, XmlDetal xd, IshXml ish, int sariqSoni)
++        {
++            if (tb == null || tb.isOffcuts || tb.machined || Hisob == null) return;
++            if (xd != null && xd.Type != "1") return;                      // qoldiq/polosa — detal emas
++            string kalit = !string.IsNullOrEmpty(tb.id) ? tb.id : tb.x + ":" + tb.y;
++            lock (qulf) { if (!sariqlar.Add(kalit)) return; }
++            string buyurtma = "";
++            if (ish != null)
++            {
++                if (xd == null || !ish.Buyurtma.TryGetValue(xd.Panel, out buyurtma)) buyurtma = ish.BuyurtmaUmumiy;
++                buyurtma = buyurtma ?? ish.BuyurtmaUmumiy;
++            }
++            Hisob.Yoz("sariq", new Dictionary<string, object>
++            {
++                { "fayl", Path.GetFileName(ish != null ? ish.Fayl ?? "" : "") },
++                { "detal_id", tb.id }, { "uzunlik", tb.length }, { "eni", tb.width },
++                { "label", xd != null ? xd.Label : 0 }, { "buyurtma", buyurtma ?? "" },
++                { "sariq_soni", sariqSoni },
++            });
++            // Chek SARIQ paytida chiqsin (egasi 2026-12-20): aynan BITTA detal sariq bo'lganda skan (va MES cheki) shu yerda
++            // yuboriladi — yashildan ~30 s oldin. Bir nechta detal birdan sariq bo'lsa, eskicha: yashilda (OnFinishedProductCut).
++            if (sariqSoni == 1 && xd != null && xd.Label > 0 && Mes != null && Mes.Faol && Soz.MesYoqilgan)
++            {
++                string f = ish != null && !string.IsNullOrEmpty(ish.Fayl) ? ish.Fayl : IshFayli;
++                lock (qulf) sariqSkan.Add(kalit);
++                Mes.DetalKesildi(f, xd.Label, buyurtma);
++                Jurnal.Yoz("Sariq: detal " + tb.id + " (label " + xd.Label + ") — skan va chek sariq paytida yuborildi");
++            }
++        }
++
+         public void OnFinishedProductCut(List<TargetBoard> targetBoardList)
+         {
+             Hodisa(c => c.OnFinishedProductCut(targetBoardList), "FinishedProductCut", () =>
+@@ -360,7 +394,10 @@
+                     }
+                     // skan (= ish haqi) faqat arrachi MES ga kirgan bo'lsa; aks holda detal faqat ish jurnaliga yoziladi
+                     bool skan = mesniki && label > 0 && Mes.Faol && Soz.MesYoqilgan;
+-                    if (skan) Mes.DetalKesildi(IshFayli, label, buyurtma);
++                    string sKalit = !string.IsNullOrEmpty(tb.id) ? tb.id : tb.x + ":" + tb.y;
++                    bool sariqda; lock (qulf) sariqda = sariqSkan.Remove(sKalit);
++                    if (skan && sariqda) Jurnal.Yoz("Detal " + tb.id + " (label " + label + "): skan va chek sariq paytida yuborilgan");
++                    else if (skan) Mes.DetalKesildi(IshFayli, label, buyurtma);
+                     else if (!mesniki) Jurnal.Yoz("Detal " + tb.id + ": MES ga tegishli emas" + (Soz.ChekLokal ? " — chek stanokda" : ""));
+                     else if (!Mes.Faol && Soz.MesYoqilgan) Jurnal.Yoz("Detal " + tb.id + " (label " + label + "): arrachi MES ga kirmagan — skan yo'q, ish jurnaliga yozildi");
+                     // Qolgan HAMMA detalga chek stanokda (egasi 2026-12-17; MES o'chiq bo'lsa ham — ChekLokal=1): MES detali bo'lsa

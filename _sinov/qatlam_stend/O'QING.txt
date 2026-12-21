@@ -1,0 +1,1 @@
+Bu stendning KDT DLL lari ..\kdt_stend dagi bilan bir xil, takrorlanmagan. Ishga tushirishdan oldin o'sha DLL larni shu papkaga nusxalang.

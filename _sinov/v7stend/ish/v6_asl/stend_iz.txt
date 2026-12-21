@@ -1,0 +1,9 @@
+09:55:17.887 xotiradagi PanelSaw.Base: Location=''
+09:55:18.707 KDT LoadPlugins dan keyin _callback = PanelSaw.Base.ProcessCallbackManager+EmptyCallback
+09:55:18.709 V6: PanelSaw.Base: Location=''
+09:55:18.713 V6: Plugin yuklandi: 48 tur
+09:55:18.714 V6: XATO: Plagin turi topilmadi
+09:55:18.715 YAKUN: _callback = null
+09:55:18.719 Jarayondagi PanelSaw.Base nusxalari: '' | 'C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\v7stend\ish\v6_asl\PanelSaw.Base.dll'
+09:55:18.720 (stend: oyna yopilmoqda)
+09:55:18.745 (stend: UI oqimi tugadi)

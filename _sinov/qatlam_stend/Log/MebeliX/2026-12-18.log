@@ -1,0 +1,558 @@
+09:07:54.759  MebeliX qo'shimcha 0.2.4 yuklandi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\plugin_mebelix\Mebelix.KdtQoshimcha.dll
+09:07:54.762  sawconfig.db LastImportFileName: 1 ta moslik; zaxira ish fayli: yo'q. Xaritada list ko'ringach fayl listdan olinadi.
+09:07:54.766  Rele: COM250: Порт 'COM250' не существует.
+09:07:56.352  "Ширина обработки" maydoni topildi (balka ostidagi eni shu yerdan)
+09:07:56.353  "Total sawing length" maydoni topildi (arra metraji shu yerdan)
+09:07:56.358  btnScoringSaw: System.Windows.Forms.Panel; bool xossalar: AutoSize=False TabStop=False AutoScroll=False ; BackColor=Color [IndianRed]
+09:07:56.366  Bosim kartasi: KDT tugmasi btnScoringSaw 86x86; konteynerlar: pnlAutoButtons Panel 474x298 <- OperationForm Form 1910x760
+09:07:56.370  Bosim kartasi joyi: 8,194 454x98 (konteyner pnlAutoButtons Panel 474x298, tugmalar paneli)
+09:07:56.370  Bosim kartasi konteyneri: pnlAutoButtons Panel
+09:07:56.375  KDT asboblar paneliga MebeliX tugmasi qo'shildi (ToolStrip1)
+09:07:56.385  Xarita maydonlari: chizuvchi=hQ3wZ, graphic=tQ8vLm2Xa, opb=kP8xQ : SStruct, rang=cK2mXs4Vb, hodisa=GetTargetBoardShowCode
+09:07:56.385  Xarita paneli ulandi: SinovRasm (pnlCutPanel1)
+09:07:56.385  Xarita maydonlari: chizuvchi=hQ3wZ, graphic=tQ8vLm2Xa, opb=kP8xQ : SStruct, rang=cK2mXs4Vb, hodisa=GetTargetBoardShowCode
+09:07:56.385  Xarita paneli ulandi: SinovRasm (pnlCutPanel0)
+09:07:56.395  Ish fayli (xaritadagi listdan): C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar test.xml
+09:07:56.406  Bog'lash diagnostikasi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar test.xml [listdan], KDT listi 2750x1830 noSameId=1, 15 detal -> XML panel1; id bo'yicha mos 15, kod+o'lcham 0, topilmadi 0
+  tb 1036 5.5,2444.5 106x300 | PI pc=18 kod=26 PanelNo=0 Out=0 Prod=1 cut=106x300 | id-> 1036/panel1/t1/pc18/L18/106x300 | => 1036/panel1/pc18/L18/nostd (id)
+  tb 1038 116,2444.5 360x300 tex | PI pc=20 kod=28 PanelNo=0 Out=0 Prod=2 cut=360x300 | id-> 1038/panel1/t1/pc20/L0/360x300 | => 1038/panel1/pc20/L0/tex (id)
+  tb 1040 480.5,2444.5 360x300 tex | PI pc=20 kod=28 PanelNo=0 Out=0 Prod=3 cut=360x300 | id-> 1040/panel1/t1/pc20/L0/360x300 | => 1040/panel1/pc20/L0/tex (id)
+  tb 1042 845,2444.5 360x300 | PI pc=38 kod=46 PanelNo=0 Out=0 Prod=4 cut=360x300 | id-> 1042/panel1/t1/pc38/L0/360x300 | => 1042/panel1/pc38/L0 (id)
+  tb 1044 1209.5,2444.5 360x300 | PI pc=38 kod=46 PanelNo=0 Out=0 Prod=5 cut=360x300 | id-> 1044/panel1/t1/pc38/L0/360x300 | => 1044/panel1/pc38/L0 (id)
+  tb 1048 1574,2447.25 250x292 | PI pc=45 kod=10 PanelNo=0 Out=0 Prod=6 cut=292x250 | id-> 1048/panel1/t1/pc45/L0/292x250 | => 1048/panel1/pc45/L0 (id)
+  tb 1018 5.5,1990 418x450 | PI pc=11 kod=19 PanelNo=0 Out=0 Prod=7 cut=418x450 | id-> 1018/panel1/t1/pc11/L0/418x450 | => 1018/panel1/pc11/L0 (id)
+  tb 1020 428,1990 418x450 | PI pc=29 kod=37 PanelNo=0 Out=0 Prod=8 cut=418x450 | id-> 1020/panel1/t1/pc29/L0/418x450 | => 1020/panel1/pc29/L0 (id)
+  tb 1022 850.5,1990 350x450 | PI pc=9 kod=17 PanelNo=0 Out=0 Prod=9 cut=350x450 | id-> 1022/panel1/t1/pc9/L0/350x450 | => 1022/panel1/pc9/L0 (id)
+  tb 1030 1516.5,1992.75 307x418 | PI pc=8 kod=16 PanelNo=0 Out=0 Prod=10 cut=418x307 | id-> 1030/panel1/t1/pc8/L0/418x307 | => 1030/panel1/pc8/L0 (id)
+  tb 1026 1205,1992.75 307x418 | PI pc=26 kod=34 PanelNo=0 Out=0 Prod=11 cut=418x307 | id-> 1026/panel1/t1/pc26/L0/418x307 | => 1026/panel1/pc26/L0 (id)
+  tb 1004 5.5,5.5 780x1980 | PI pc=44 kod=9 PanelNo=0 Out=0 Prod=12 cut=780x1980 | id-> 1004/panel1/t1/pc44/L0/780x1980 | => 1004/panel1/pc44/L0 (id)
+  tb 1006 790,5.5 780x1980 | PI pc=44 kod=9 PanelNo=0 Out=0 Prod=13 cut=780x1980 | id-> 1006/panel1/t1/pc44/L0/780x1980 | => 1006/panel1/pc44/L0 (id)
+  tb 1010 1574.5,8.25 250x1600 | PI pc=46 kod=11 PanelNo=0 Out=0 Prod=14 cut=1600x250 | id-> 1010/panel1/t1/pc46/L0/1600x250 | => 1010/panel1/pc46/L0 (id)
+  tb 1012 1574.5,1612.75 250x292 | PI pc=45 kod=10 PanelNo=0 Out=0 Prod=15 cut=292x250 | id-> 1012/panel1/t1/pc45/L0/292x250 | => 1012/panel1/pc45/L0 (id)
+09:07:56.413  Kesilayotgan detallar: SStruct.GetCurrentCutIdHashtableMultiple(indeks)
+09:07:56.417  KDT o'lcham yozuvi: OpBoardDraw.DrawRectSize
+09:07:56.466  Tekstura: 1343 Sarvar test.xml list panel1 (1830x2750) — vertikal (teksturali detallar 6:4)
+09:07:56.486  Bog'lash diagnostikasi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar test.xml [listdan], KDT listi 2750x1830 noSameId=3, 21 detal -> XML panel3; id bo'yicha mos 21, kod+o'lcham 0, topilmadi 0
+  tb 1204 0,1666 1830x1084 qoldiq | PI pc=O1 kod=O1 PanelNo=2 Out=0 Prod=1 cut=1084x1830 | id-> 1204/panel3/t3/pcO1/L0/1084x1830 | => 1204/panel3/pcO1/L0 (id)
+  tb 1202 5.5,1601.5 1665x60 | PI pc=5 kod=6 PanelNo=2 Out=0 Prod=2 cut=1665x60 | id-> 1202/panel3/t1/pc5/L0/1665x60 | => 1202/panel3/pc5/L0 (id)
+  tb 1182 5.5,1461 300x136 | PI pc=42 kod=50 PanelNo=2 Out=0 Prod=3 cut=300x136 | id-> 1182/panel3/t1/pc42/L0/300x136 | => 1182/panel3/pc42/L0 (id)
+  tb 1184 310,1461 300x136 | PI pc=43 kod=51 PanelNo=2 Out=0 Prod=4 cut=300x136 | id-> 1184/panel3/t1/pc43/L0/300x136 | => 1184/panel3/pc43/L0 (id)
+  tb 1196 1223.5,1463.75 418x60 | PI pc=32 kod=40 PanelNo=2 Out=0 Prod=5 cut=60x418 | id-> 1196/panel3/t1/pc32/L0/60x418 | => 1196/panel3/pc32/L0 (id)
+  tb 1192 919,1463.75 300x106 | PI pc=37 kod=45 PanelNo=2 Out=0 Prod=6 cut=106x300 | id-> 1192/panel3/t1/pc37/L0/106x300 | => 1192/panel3/pc37/L0/nostd (id)
+  tb 1188 614.5,1463.75 300x106 | PI pc=36 kod=44 PanelNo=2 Out=0 Prod=7 cut=106x300 | id-> 1188/panel3/t1/pc36/L0/106x300 | => 1188/panel3/pc36/L0/nostd (id)
+  tb 1176 5.5,1206.5 1600x250 | PI pc=48 kod=13 PanelNo=2 Out=0 Prod=8 cut=1600x250 | id-> 1176/panel3/t1/pc48/L0/1600x250 | => 1176/panel3/pc48/L0 (id)
+  tb 1170 5.5,952 1600x250 | PI pc=48 kod=13 PanelNo=2 Out=0 Prod=9 cut=1600x250 | id-> 1170/panel3/t1/pc48/L0/1600x250 | => 1170/panel3/pc48/L0 (id)
+  tb 1164 5.5,697.5 1600x250 | PI pc=47 kod=12 PanelNo=2 Out=0 Prod=10 cut=1600x250 | id-> 1164/panel3/t1/pc47/L0/1600x250 | => 1164/panel3/pc47/L0 (id)
+  tb 1132 5.5,360 418x333 | PI pc=31 kod=39 PanelNo=2 Out=0 Prod=11 cut=418x333 | id-> 1132/panel3/t1/pc31/L0/418x333 | => 1132/panel3/pc31/L0 (id)
+  tb 1158 1718,362.75 106x300 | PI pc=19 kod=27 PanelNo=2 Out=0 Prod=12 cut=300x106 | id-> 1158/panel3/t1/pc19/L0/300x106 | => 1158/panel3/pc19/L0 (id)
+  tb 1150 1353.5,362.75 360x90 | PI pc=34 kod=42 PanelNo=2 Out=0 Prod=13 cut=90x360 | id-> 1150/panel3/t1/pc34/L0/90x360 | => 1150/panel3/pc34/L0 (id)
+  tb 1152 1353.5,457.25 360x90 | PI pc=17 kod=25 PanelNo=2 Out=0 Prod=14 cut=90x360 | id-> 1152/panel3/t1/pc17/L0/90x360 | => 1152/panel3/pc17/L0 (id)
+  tb 1154 1353.5,551.75 360x90 | PI pc=35 kod=43 PanelNo=2 Out=0 Prod=15 cut=90x360 | id-> 1154/panel3/t1/pc35/L0/90x360 | => 1154/panel3/pc35/L0 (id)
+  tb 1144 937,362.75 412x150 | PI pc=15 kod=23 PanelNo=2 Out=0 Prod=16 cut=150x412 | id-> 1144/panel3/t1/pc15/L0/150x412 | => 1144/panel3/pc15/L0 (id)
+  tb 1146 937,517.25 412x150 | PI pc=33 kod=41 PanelNo=2 Out=0 Prod=17 cut=150x412 | id-> 1146/panel3/t1/pc33/L0/150x412 | => 1146/panel3/pc33/L0 (id)
+  tb 1140 682.5,362.75 250x292 | PI pc=50 kod=15 PanelNo=2 Out=0 Prod=18 cut=292x250 | id-> 1140/panel3/t1/pc50/L0/292x250 | => 1140/panel3/pc50/L0 (id)
+  tb 1136 428,362.75 250x292 | PI pc=49 kod=14 PanelNo=2 Out=0 Prod=19 cut=292x250 | id-> 1136/panel3/t1/pc49/L0/292x250 | => 1136/panel3/pc49/L0 (id)
+  tb 1122 5.5,5.5 1633x350 | PI pc=2 kod=3 PanelNo=2 Out=0 Prod=20 cut=1633x350 | id-> 1122/panel3/t1/pc2/L0/1633x350 | => 1122/panel3/pc2/L0 (id)
+  tb 1126 1643,8.25 136x300 | PI pc=24 kod=33 PanelNo=2 Out=0 Prod=21 cut=300x136 | id-> 1126/panel3/t1/pc24/L0/300x136 | => 1126/panel3/pc24/L0 (id)
+09:07:56.490  KDT o'lcham yozuvi: OpBoardDraw.DrawRectSize
+09:07:56.519  Tekstura: 1343 Sarvar test.xml list panel3 (1830x2750) — vertikal (listning uzun tomoni)
+09:08:20.324  MebeliX qo'shimcha 0.2.4 yuklandi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\plugin_mebelix\Mebelix.KdtQoshimcha.dll
+09:08:20.325  sawconfig.db LastImportFileName: 1 ta moslik; zaxira ish fayli: yo'q. Xaritada list ko'ringach fayl listdan olinadi.
+09:08:20.329  Rele: COM250: Порт 'COM250' не существует.
+09:08:21.893  "Ширина обработки" maydoni topildi (balka ostidagi eni shu yerdan)
+09:08:21.894  "Total sawing length" maydoni topildi (arra metraji shu yerdan)
+09:08:21.897  btnScoringSaw: System.Windows.Forms.Panel; bool xossalar: AutoSize=False TabStop=False AutoScroll=False ; BackColor=Color [IndianRed]
+09:08:21.901  Bosim kartasi: KDT tugmasi btnScoringSaw 86x86; konteynerlar: pnlAutoButtons Panel 474x298 <- OperationForm Form 1910x760
+09:08:21.905  Bosim kartasi joyi: 8,194 454x98 (konteyner pnlAutoButtons Panel 474x298, tugmalar paneli)
+09:08:21.906  Bosim kartasi konteyneri: pnlAutoButtons Panel
+09:08:21.909  KDT asboblar paneliga MebeliX tugmasi qo'shildi (ToolStrip1)
+09:08:21.913  Xarita maydonlari: chizuvchi=hQ3wZ, graphic=tQ8vLm2Xa, opb=kP8xQ : SStruct, rang=cK2mXs4Vb, hodisa=GetTargetBoardShowCode
+09:08:21.913  Xarita paneli ulandi: SinovRasm (pnlCutPanel1)
+09:08:21.913  Xarita maydonlari: chizuvchi=hQ3wZ, graphic=tQ8vLm2Xa, opb=kP8xQ : SStruct, rang=cK2mXs4Vb, hodisa=GetTargetBoardShowCode
+09:08:21.914  Xarita paneli ulandi: SinovRasm (pnlCutPanel0)
+09:08:21.922  Ish fayli (xaritadagi listdan): C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1345 Farhod 70 90 LDSP KASHMIR SHAGREN.xml
+09:08:21.927  Kesilayotgan detallar: SStruct.GetCurrentCutIdHashtableMultiple(indeks)
+09:08:21.932  Bog'lash diagnostikasi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1345 Farhod 70 90 LDSP KASHMIR SHAGREN.xml [listdan], KDT listi 1830x2750 noSameId=1, 9 detal -> XML panel1; id bo'yicha mos 9, kod+o'lcham 0, topilmadi 0
+  tb 1020 1007.6,1009.6 570x808 | PI pc=19 kod=21 PanelNo=0 Out=0 Prod=1 cut=570x808 | id-> 1020/panel1/t1/pc19/L19/570x808 | => 1020/panel1/pc19/L19 (id)
+  tb 1022 1581.9,1009.6 570x808 | PI pc=20 kod=22 PanelNo=0 Out=0 Prod=2 cut=570x808 | id-> 1022/panel1/t1/pc20/L20/570x808 | => 1022/panel1/pc20/L20 (id)
+  tb 1024 2156.2,1009.6 282x808 | PI pc=28 kod=31 PanelNo=0 Out=0 Prod=3 cut=282x808 | id-> 1024/panel1/t1/pc28/L28/282x808 | => 1024/panel1/pc28/L28 (id)
+  tb 1026 2442.5,1009.6 282x808 | PI pc=28 kod=31 PanelNo=0 Out=0 Prod=4 cut=282x808 | id-> 1026/panel1/t1/pc28/L28/282x808 | => 1026/panel1/pc28/L28 (id)
+  tb 1018 5.3,1012.25 998x802 | PI pc=100 kod=108 PanelNo=0 Out=0 Prod=5 cut=802x998 | id-> 1018/panel1/t1/pc100/L100/802x998 | => 1018/panel1/pc100/L100 (id)
+  tb 1004 5.3,5.3 2200x1000 | PI pc=71 kod=79 PanelNo=0 Out=0 Prod=6 cut=2200x1000 | id-> 1004/panel1/t1/pc71/L71/2200x1000 | => 1004/panel1/pc71/L71/nostd (id)
+  tb 1006 2209.6,5.3 320x1000 | PI pc=32 kod=45 PanelNo=0 Out=0 Prod=7 cut=320x1000 | id-> 1006/panel1/t1/pc32/L32/320x1000 | => 1006/panel1/pc32/L32 (id)
+  tb 1008 2533.9,5.3 100x1000 | PI pc=98 kod=106 PanelNo=0 Out=0 Prod=8 cut=100x1000 | id-> 1008/panel1/t1/pc98/L98/100x1000 | => 1008/panel1/pc98/L98/nostd (id)
+  tb 1010 2638.2,5.3 100x1000 | PI pc=98 kod=106 PanelNo=0 Out=0 Prod=9 cut=100x1000 | id-> 1010/panel1/t1/pc98/L98/100x1000 | => 1010/panel1/pc98/L98/nostd (id)
+09:08:21.963  Bog'lash diagnostikasi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1345 Farhod 70 90 LDSP KASHMIR SHAGREN.xml [listdan], KDT listi 1830x2750 noSameId=13, 3 detal -> XML panel13; id bo'yicha mos 3, kod+o'lcham 0, topilmadi 0
+  tb 1588 0,213.9 2750x1616.1 qoldiq | PI pc=O1 kod=O1 PanelNo=12 Out=0 Prod=1 cut=1616.1x2750 | id-> 1588/panel13/t3/pcO1/L0/1616.1x2750 | => 1588/panel13/pcO1/L0 (id)
+  tb 1586 5.3,109.6 1352x100 | PI pc=80 kod=88 PanelNo=12 Out=0 Prod=2 cut=1352x100 | id-> 1586/panel13/t1/pc80/L80/1352x100 | => 1586/panel13/pc80/L80/nostd (id)
+  tb 1580 5.3,5.3 2200x100 | PI pc=73 kod=81 PanelNo=12 Out=0 Prod=3 cut=2200x100 | id-> 1580/panel13/t1/pc73/L73/2200x100 | => 1580/panel13/pc73/L73/nostd (id)
+09:08:21.973  KDT o'lcham yozuvi: OpBoardDraw.DrawRectSize
+09:16:14.919  MebeliX qo'shimcha 0.2.5 yuklandi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\plugin_mebelix\Mebelix.KdtQoshimcha.dll
+09:16:14.921  sawconfig.db LastImportFileName: 1 ta moslik; zaxira ish fayli: yo'q. Xaritada list ko'ringach fayl listdan olinadi.
+09:16:14.925  Rele: COM250: Порт 'COM250' не существует.
+09:16:16.495  "Ширина обработки" maydoni topildi (balka ostidagi eni shu yerdan)
+09:16:16.496  "Total sawing length" maydoni topildi (arra metraji shu yerdan)
+09:16:16.501  btnScoringSaw: System.Windows.Forms.Panel; bool xossalar: AutoSize=False TabStop=False AutoScroll=False ; BackColor=Color [IndianRed]
+09:16:16.511  Bosim kartasi: KDT tugmasi btnScoringSaw 86x86; konteynerlar: pnlAutoButtons Panel 474x298 <- OperationForm Form 1910x760
+09:16:16.518  Bosim kartasi joyi: 8,194 454x98 (konteyner pnlAutoButtons Panel 474x298, tugmalar paneli)
+09:16:16.519  Bosim kartasi konteyneri: pnlAutoButtons Panel
+09:16:16.522  KDT asboblar paneliga MebeliX tugmasi qo'shildi (ToolStrip1)
+09:16:16.527  Xarita maydonlari: chizuvchi=hQ3wZ, graphic=tQ8vLm2Xa, opb=kP8xQ : SStruct, rang=cK2mXs4Vb, hodisa=GetTargetBoardShowCode
+09:16:16.528  Xarita paneli ulandi: SinovRasm (pnlCutPanel1)
+09:16:16.528  Xarita maydonlari: chizuvchi=hQ3wZ, graphic=tQ8vLm2Xa, opb=kP8xQ : SStruct, rang=cK2mXs4Vb, hodisa=GetTargetBoardShowCode
+09:16:16.528  Xarita paneli ulandi: SinovRasm (pnlCutPanel0)
+09:16:16.545  Ish fayli (xaritadagi listdan): C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar test.xml
+09:16:16.558  Bog'lash diagnostikasi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar test.xml [listdan], KDT listi 2750x1830 noSameId=1, 15 detal -> XML panel1; id bo'yicha mos 15, kod+o'lcham 0, topilmadi 0
+  tb 1036 5.5,2444.5 106x300 | PI pc=18 kod=26 PanelNo=0 Out=0 Prod=1 cut=106x300 | id-> 1036/panel1/t1/pc18/L18/106x300 | => 1036/panel1/pc18/L18/nostd (id)
+  tb 1038 116,2444.5 360x300 tex | PI pc=20 kod=28 PanelNo=0 Out=0 Prod=2 cut=360x300 | id-> 1038/panel1/t1/pc20/L0/360x300 | => 1038/panel1/pc20/L0/tex (id)
+  tb 1040 480.5,2444.5 360x300 tex | PI pc=20 kod=28 PanelNo=0 Out=0 Prod=3 cut=360x300 | id-> 1040/panel1/t1/pc20/L0/360x300 | => 1040/panel1/pc20/L0/tex (id)
+  tb 1042 845,2444.5 360x300 | PI pc=38 kod=46 PanelNo=0 Out=0 Prod=4 cut=360x300 | id-> 1042/panel1/t1/pc38/L0/360x300 | => 1042/panel1/pc38/L0 (id)
+  tb 1044 1209.5,2444.5 360x300 | PI pc=38 kod=46 PanelNo=0 Out=0 Prod=5 cut=360x300 | id-> 1044/panel1/t1/pc38/L0/360x300 | => 1044/panel1/pc38/L0 (id)
+  tb 1048 1574,2447.25 250x292 | PI pc=45 kod=10 PanelNo=0 Out=0 Prod=6 cut=292x250 | id-> 1048/panel1/t1/pc45/L0/292x250 | => 1048/panel1/pc45/L0 (id)
+  tb 1018 5.5,1990 418x450 | PI pc=11 kod=19 PanelNo=0 Out=0 Prod=7 cut=418x450 | id-> 1018/panel1/t1/pc11/L0/418x450 | => 1018/panel1/pc11/L0 (id)
+  tb 1020 428,1990 418x450 | PI pc=29 kod=37 PanelNo=0 Out=0 Prod=8 cut=418x450 | id-> 1020/panel1/t1/pc29/L0/418x450 | => 1020/panel1/pc29/L0 (id)
+  tb 1022 850.5,1990 350x450 | PI pc=9 kod=17 PanelNo=0 Out=0 Prod=9 cut=350x450 | id-> 1022/panel1/t1/pc9/L0/350x450 | => 1022/panel1/pc9/L0 (id)
+  tb 1030 1516.5,1992.75 307x418 | PI pc=8 kod=16 PanelNo=0 Out=0 Prod=10 cut=418x307 | id-> 1030/panel1/t1/pc8/L0/418x307 | => 1030/panel1/pc8/L0 (id)
+  tb 1026 1205,1992.75 307x418 | PI pc=26 kod=34 PanelNo=0 Out=0 Prod=11 cut=418x307 | id-> 1026/panel1/t1/pc26/L0/418x307 | => 1026/panel1/pc26/L0 (id)
+  tb 1004 5.5,5.5 780x1980 | PI pc=44 kod=9 PanelNo=0 Out=0 Prod=12 cut=780x1980 | id-> 1004/panel1/t1/pc44/L0/780x1980 | => 1004/panel1/pc44/L0 (id)
+  tb 1006 790,5.5 780x1980 | PI pc=44 kod=9 PanelNo=0 Out=0 Prod=13 cut=780x1980 | id-> 1006/panel1/t1/pc44/L0/780x1980 | => 1006/panel1/pc44/L0 (id)
+  tb 1010 1574.5,8.25 250x1600 | PI pc=46 kod=11 PanelNo=0 Out=0 Prod=14 cut=1600x250 | id-> 1010/panel1/t1/pc46/L0/1600x250 | => 1010/panel1/pc46/L0 (id)
+  tb 1012 1574.5,1612.75 250x292 | PI pc=45 kod=10 PanelNo=0 Out=0 Prod=15 cut=292x250 | id-> 1012/panel1/t1/pc45/L0/292x250 | => 1012/panel1/pc45/L0 (id)
+09:16:16.563  Kesilayotgan detallar: SStruct.GetCurrentCutIdHashtableMultiple(indeks)
+09:16:16.595  Tekstura: 1343 Sarvar test.xml list panel1 (1830x2750) — vertikal (teksturali detallar 6:4)
+09:16:16.624  Bog'lash diagnostikasi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar test.xml [listdan], KDT listi 2750x1830 noSameId=3, 21 detal -> XML panel3; id bo'yicha mos 21, kod+o'lcham 0, topilmadi 0
+  tb 1204 0,1666 1830x1084 qoldiq | PI pc=O1 kod=O1 PanelNo=2 Out=0 Prod=1 cut=1084x1830 | id-> 1204/panel3/t3/pcO1/L0/1084x1830 | => 1204/panel3/pcO1/L0 (id)
+  tb 1202 5.5,1601.5 1665x60 | PI pc=5 kod=6 PanelNo=2 Out=0 Prod=2 cut=1665x60 | id-> 1202/panel3/t1/pc5/L0/1665x60 | => 1202/panel3/pc5/L0 (id)
+  tb 1182 5.5,1461 300x136 | PI pc=42 kod=50 PanelNo=2 Out=0 Prod=3 cut=300x136 | id-> 1182/panel3/t1/pc42/L0/300x136 | => 1182/panel3/pc42/L0 (id)
+  tb 1184 310,1461 300x136 | PI pc=43 kod=51 PanelNo=2 Out=0 Prod=4 cut=300x136 | id-> 1184/panel3/t1/pc43/L0/300x136 | => 1184/panel3/pc43/L0 (id)
+  tb 1196 1223.5,1463.75 418x60 | PI pc=32 kod=40 PanelNo=2 Out=0 Prod=5 cut=60x418 | id-> 1196/panel3/t1/pc32/L0/60x418 | => 1196/panel3/pc32/L0 (id)
+  tb 1192 919,1463.75 300x106 | PI pc=37 kod=45 PanelNo=2 Out=0 Prod=6 cut=106x300 | id-> 1192/panel3/t1/pc37/L0/106x300 | => 1192/panel3/pc37/L0/nostd (id)
+  tb 1188 614.5,1463.75 300x106 | PI pc=36 kod=44 PanelNo=2 Out=0 Prod=7 cut=106x300 | id-> 1188/panel3/t1/pc36/L0/106x300 | => 1188/panel3/pc36/L0/nostd (id)
+  tb 1176 5.5,1206.5 1600x250 | PI pc=48 kod=13 PanelNo=2 Out=0 Prod=8 cut=1600x250 | id-> 1176/panel3/t1/pc48/L0/1600x250 | => 1176/panel3/pc48/L0 (id)
+  tb 1170 5.5,952 1600x250 | PI pc=48 kod=13 PanelNo=2 Out=0 Prod=9 cut=1600x250 | id-> 1170/panel3/t1/pc48/L0/1600x250 | => 1170/panel3/pc48/L0 (id)
+  tb 1164 5.5,697.5 1600x250 | PI pc=47 kod=12 PanelNo=2 Out=0 Prod=10 cut=1600x250 | id-> 1164/panel3/t1/pc47/L0/1600x250 | => 1164/panel3/pc47/L0 (id)
+  tb 1132 5.5,360 418x333 | PI pc=31 kod=39 PanelNo=2 Out=0 Prod=11 cut=418x333 | id-> 1132/panel3/t1/pc31/L0/418x333 | => 1132/panel3/pc31/L0 (id)
+  tb 1158 1718,362.75 106x300 | PI pc=19 kod=27 PanelNo=2 Out=0 Prod=12 cut=300x106 | id-> 1158/panel3/t1/pc19/L0/300x106 | => 1158/panel3/pc19/L0 (id)
+  tb 1150 1353.5,362.75 360x90 | PI pc=34 kod=42 PanelNo=2 Out=0 Prod=13 cut=90x360 | id-> 1150/panel3/t1/pc34/L0/90x360 | => 1150/panel3/pc34/L0 (id)
+  tb 1152 1353.5,457.25 360x90 | PI pc=17 kod=25 PanelNo=2 Out=0 Prod=14 cut=90x360 | id-> 1152/panel3/t1/pc17/L0/90x360 | => 1152/panel3/pc17/L0 (id)
+  tb 1154 1353.5,551.75 360x90 | PI pc=35 kod=43 PanelNo=2 Out=0 Prod=15 cut=90x360 | id-> 1154/panel3/t1/pc35/L0/90x360 | => 1154/panel3/pc35/L0 (id)
+  tb 1144 937,362.75 412x150 | PI pc=15 kod=23 PanelNo=2 Out=0 Prod=16 cut=150x412 | id-> 1144/panel3/t1/pc15/L0/150x412 | => 1144/panel3/pc15/L0 (id)
+  tb 1146 937,517.25 412x150 | PI pc=33 kod=41 PanelNo=2 Out=0 Prod=17 cut=150x412 | id-> 1146/panel3/t1/pc33/L0/150x412 | => 1146/panel3/pc33/L0 (id)
+  tb 1140 682.5,362.75 250x292 | PI pc=50 kod=15 PanelNo=2 Out=0 Prod=18 cut=292x250 | id-> 1140/panel3/t1/pc50/L0/292x250 | => 1140/panel3/pc50/L0 (id)
+  tb 1136 428,362.75 250x292 | PI pc=49 kod=14 PanelNo=2 Out=0 Prod=19 cut=292x250 | id-> 1136/panel3/t1/pc49/L0/292x250 | => 1136/panel3/pc49/L0 (id)
+  tb 1122 5.5,5.5 1633x350 | PI pc=2 kod=3 PanelNo=2 Out=0 Prod=20 cut=1633x350 | id-> 1122/panel3/t1/pc2/L0/1633x350 | => 1122/panel3/pc2/L0 (id)
+  tb 1126 1643,8.25 136x300 | PI pc=24 kod=33 PanelNo=2 Out=0 Prod=21 cut=300x136 | id-> 1126/panel3/t1/pc24/L0/300x136 | => 1126/panel3/pc24/L0 (id)
+09:16:16.630  KDT o'lcham yozuvi: OpBoardDraw.DrawRectSize
+09:16:16.653  Tekstura: 1343 Sarvar test.xml list panel3 (1830x2750) — vertikal (listning uzun tomoni)
+09:16:40.563  MebeliX qo'shimcha 0.2.5 yuklandi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\plugin_mebelix\Mebelix.KdtQoshimcha.dll
+09:16:40.565  sawconfig.db LastImportFileName: 1 ta moslik; zaxira ish fayli: yo'q. Xaritada list ko'ringach fayl listdan olinadi.
+09:16:40.569  Rele: COM250: Порт 'COM250' не существует.
+09:16:42.139  "Ширина обработки" maydoni topildi (balka ostidagi eni shu yerdan)
+09:16:42.141  "Total sawing length" maydoni topildi (arra metraji shu yerdan)
+09:16:42.144  btnScoringSaw: System.Windows.Forms.Panel; bool xossalar: AutoSize=False TabStop=False AutoScroll=False ; BackColor=Color [IndianRed]
+09:16:42.150  Bosim kartasi: KDT tugmasi btnScoringSaw 86x86; konteynerlar: pnlAutoButtons Panel 474x298 <- OperationForm Form 1910x760
+09:16:42.154  Bosim kartasi joyi: 8,194 454x98 (konteyner pnlAutoButtons Panel 474x298, tugmalar paneli)
+09:16:42.154  Bosim kartasi konteyneri: pnlAutoButtons Panel
+09:16:42.157  KDT asboblar paneliga MebeliX tugmasi qo'shildi (ToolStrip1)
+09:16:42.162  Xarita maydonlari: chizuvchi=hQ3wZ, graphic=tQ8vLm2Xa, opb=kP8xQ : SStruct, rang=cK2mXs4Vb, hodisa=GetTargetBoardShowCode
+09:16:42.162  Xarita paneli ulandi: SinovRasm (pnlCutPanel1)
+09:16:42.163  Xarita maydonlari: chizuvchi=hQ3wZ, graphic=tQ8vLm2Xa, opb=kP8xQ : SStruct, rang=cK2mXs4Vb, hodisa=GetTargetBoardShowCode
+09:16:42.163  Xarita paneli ulandi: SinovRasm (pnlCutPanel0)
+09:16:42.173  Ish fayli (xaritadagi listdan): C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar test.xml
+09:16:42.183  Bog'lash diagnostikasi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar test.xml [listdan], KDT listi 2750x1830 noSameId=1, 15 detal -> XML panel1; id bo'yicha mos 15, kod+o'lcham 0, topilmadi 0
+  tb 1036 5.5,2444.5 106x300 | PI pc=18 kod=26 PanelNo=0 Out=0 Prod=1 cut=106x300 | id-> 1036/panel1/t1/pc18/L18/106x300 | => 1036/panel1/pc18/L18/nostd (id)
+  tb 1038 116,2444.5 360x300 tex | PI pc=20 kod=28 PanelNo=0 Out=0 Prod=2 cut=360x300 | id-> 1038/panel1/t1/pc20/L0/360x300 | => 1038/panel1/pc20/L0/tex (id)
+  tb 1040 480.5,2444.5 360x300 tex | PI pc=20 kod=28 PanelNo=0 Out=0 Prod=3 cut=360x300 | id-> 1040/panel1/t1/pc20/L0/360x300 | => 1040/panel1/pc20/L0/tex (id)
+  tb 1042 845,2444.5 360x300 | PI pc=38 kod=46 PanelNo=0 Out=0 Prod=4 cut=360x300 | id-> 1042/panel1/t1/pc38/L0/360x300 | => 1042/panel1/pc38/L0 (id)
+  tb 1044 1209.5,2444.5 360x300 | PI pc=38 kod=46 PanelNo=0 Out=0 Prod=5 cut=360x300 | id-> 1044/panel1/t1/pc38/L0/360x300 | => 1044/panel1/pc38/L0 (id)
+  tb 1048 1574,2447.25 250x292 | PI pc=45 kod=10 PanelNo=0 Out=0 Prod=6 cut=292x250 | id-> 1048/panel1/t1/pc45/L0/292x250 | => 1048/panel1/pc45/L0 (id)
+  tb 1018 5.5,1990 418x450 | PI pc=11 kod=19 PanelNo=0 Out=0 Prod=7 cut=418x450 | id-> 1018/panel1/t1/pc11/L0/418x450 | => 1018/panel1/pc11/L0 (id)
+  tb 1020 428,1990 418x450 | PI pc=29 kod=37 PanelNo=0 Out=0 Prod=8 cut=418x450 | id-> 1020/panel1/t1/pc29/L0/418x450 | => 1020/panel1/pc29/L0 (id)
+  tb 1022 850.5,1990 350x450 | PI pc=9 kod=17 PanelNo=0 Out=0 Prod=9 cut=350x450 | id-> 1022/panel1/t1/pc9/L0/350x450 | => 1022/panel1/pc9/L0 (id)
+  tb 1030 1516.5,1992.75 307x418 | PI pc=8 kod=16 PanelNo=0 Out=0 Prod=10 cut=418x307 | id-> 1030/panel1/t1/pc8/L0/418x307 | => 1030/panel1/pc8/L0 (id)
+  tb 1026 1205,1992.75 307x418 | PI pc=26 kod=34 PanelNo=0 Out=0 Prod=11 cut=418x307 | id-> 1026/panel1/t1/pc26/L0/418x307 | => 1026/panel1/pc26/L0 (id)
+  tb 1004 5.5,5.5 780x1980 | PI pc=44 kod=9 PanelNo=0 Out=0 Prod=12 cut=780x1980 | id-> 1004/panel1/t1/pc44/L0/780x1980 | => 1004/panel1/pc44/L0 (id)
+  tb 1006 790,5.5 780x1980 | PI pc=44 kod=9 PanelNo=0 Out=0 Prod=13 cut=780x1980 | id-> 1006/panel1/t1/pc44/L0/780x1980 | => 1006/panel1/pc44/L0 (id)
+  tb 1010 1574.5,8.25 250x1600 | PI pc=46 kod=11 PanelNo=0 Out=0 Prod=14 cut=1600x250 | id-> 1010/panel1/t1/pc46/L0/1600x250 | => 1010/panel1/pc46/L0 (id)
+  tb 1012 1574.5,1612.75 250x292 | PI pc=45 kod=10 PanelNo=0 Out=0 Prod=15 cut=292x250 | id-> 1012/panel1/t1/pc45/L0/292x250 | => 1012/panel1/pc45/L0 (id)
+09:16:42.190  Kesilayotgan detallar: SStruct.GetCurrentCutIdHashtableMultiple(indeks)
+09:16:42.195  KDT o'lcham yozuvi: OpBoardDraw.DrawRectSize
+09:16:42.237  Tekstura: 1343 Sarvar test.xml list panel1 (1830x2750) — vertikal (teksturali detallar 6:4)
+09:16:42.256  Bog'lash diagnostikasi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar test.xml [listdan], KDT listi 2750x1830 noSameId=3, 21 detal -> XML panel3; id bo'yicha mos 21, kod+o'lcham 0, topilmadi 0
+  tb 1204 0,1666 1830x1084 qoldiq | PI pc=O1 kod=O1 PanelNo=2 Out=0 Prod=1 cut=1084x1830 | id-> 1204/panel3/t3/pcO1/L0/1084x1830 | => 1204/panel3/pcO1/L0 (id)
+  tb 1202 5.5,1601.5 1665x60 | PI pc=5 kod=6 PanelNo=2 Out=0 Prod=2 cut=1665x60 | id-> 1202/panel3/t1/pc5/L0/1665x60 | => 1202/panel3/pc5/L0 (id)
+  tb 1182 5.5,1461 300x136 | PI pc=42 kod=50 PanelNo=2 Out=0 Prod=3 cut=300x136 | id-> 1182/panel3/t1/pc42/L0/300x136 | => 1182/panel3/pc42/L0 (id)
+  tb 1184 310,1461 300x136 | PI pc=43 kod=51 PanelNo=2 Out=0 Prod=4 cut=300x136 | id-> 1184/panel3/t1/pc43/L0/300x136 | => 1184/panel3/pc43/L0 (id)
+  tb 1196 1223.5,1463.75 418x60 | PI pc=32 kod=40 PanelNo=2 Out=0 Prod=5 cut=60x418 | id-> 1196/panel3/t1/pc32/L0/60x418 | => 1196/panel3/pc32/L0 (id)
+  tb 1192 919,1463.75 300x106 | PI pc=37 kod=45 PanelNo=2 Out=0 Prod=6 cut=106x300 | id-> 1192/panel3/t1/pc37/L0/106x300 | => 1192/panel3/pc37/L0/nostd (id)
+  tb 1188 614.5,1463.75 300x106 | PI pc=36 kod=44 PanelNo=2 Out=0 Prod=7 cut=106x300 | id-> 1188/panel3/t1/pc36/L0/106x300 | => 1188/panel3/pc36/L0/nostd (id)
+  tb 1176 5.5,1206.5 1600x250 | PI pc=48 kod=13 PanelNo=2 Out=0 Prod=8 cut=1600x250 | id-> 1176/panel3/t1/pc48/L0/1600x250 | => 1176/panel3/pc48/L0 (id)
+  tb 1170 5.5,952 1600x250 | PI pc=48 kod=13 PanelNo=2 Out=0 Prod=9 cut=1600x250 | id-> 1170/panel3/t1/pc48/L0/1600x250 | => 1170/panel3/pc48/L0 (id)
+  tb 1164 5.5,697.5 1600x250 | PI pc=47 kod=12 PanelNo=2 Out=0 Prod=10 cut=1600x250 | id-> 1164/panel3/t1/pc47/L0/1600x250 | => 1164/panel3/pc47/L0 (id)
+  tb 1132 5.5,360 418x333 | PI pc=31 kod=39 PanelNo=2 Out=0 Prod=11 cut=418x333 | id-> 1132/panel3/t1/pc31/L0/418x333 | => 1132/panel3/pc31/L0 (id)
+  tb 1158 1718,362.75 106x300 | PI pc=19 kod=27 PanelNo=2 Out=0 Prod=12 cut=300x106 | id-> 1158/panel3/t1/pc19/L0/300x106 | => 1158/panel3/pc19/L0 (id)
+  tb 1150 1353.5,362.75 360x90 | PI pc=34 kod=42 PanelNo=2 Out=0 Prod=13 cut=90x360 | id-> 1150/panel3/t1/pc34/L0/90x360 | => 1150/panel3/pc34/L0 (id)
+  tb 1152 1353.5,457.25 360x90 | PI pc=17 kod=25 PanelNo=2 Out=0 Prod=14 cut=90x360 | id-> 1152/panel3/t1/pc17/L0/90x360 | => 1152/panel3/pc17/L0 (id)
+  tb 1154 1353.5,551.75 360x90 | PI pc=35 kod=43 PanelNo=2 Out=0 Prod=15 cut=90x360 | id-> 1154/panel3/t1/pc35/L0/90x360 | => 1154/panel3/pc35/L0 (id)
+  tb 1144 937,362.75 412x150 | PI pc=15 kod=23 PanelNo=2 Out=0 Prod=16 cut=150x412 | id-> 1144/panel3/t1/pc15/L0/150x412 | => 1144/panel3/pc15/L0 (id)
+  tb 1146 937,517.25 412x150 | PI pc=33 kod=41 PanelNo=2 Out=0 Prod=17 cut=150x412 | id-> 1146/panel3/t1/pc33/L0/150x412 | => 1146/panel3/pc33/L0 (id)
+  tb 1140 682.5,362.75 250x292 | PI pc=50 kod=15 PanelNo=2 Out=0 Prod=18 cut=292x250 | id-> 1140/panel3/t1/pc50/L0/292x250 | => 1140/panel3/pc50/L0 (id)
+  tb 1136 428,362.75 250x292 | PI pc=49 kod=14 PanelNo=2 Out=0 Prod=19 cut=292x250 | id-> 1136/panel3/t1/pc49/L0/292x250 | => 1136/panel3/pc49/L0 (id)
+  tb 1122 5.5,5.5 1633x350 | PI pc=2 kod=3 PanelNo=2 Out=0 Prod=20 cut=1633x350 | id-> 1122/panel3/t1/pc2/L0/1633x350 | => 1122/panel3/pc2/L0 (id)
+  tb 1126 1643,8.25 136x300 | PI pc=24 kod=33 PanelNo=2 Out=0 Prod=21 cut=300x136 | id-> 1126/panel3/t1/pc24/L0/300x136 | => 1126/panel3/pc24/L0 (id)
+09:16:42.261  KDT o'lcham yozuvi: OpBoardDraw.DrawRectSize
+09:16:42.286  Tekstura: 1343 Sarvar test.xml list panel3 (1830x2750) — vertikal (listning uzun tomoni)
+09:26:19.272  MebeliX qo'shimcha 0.2.6 yuklandi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\plugin_mebelix\Mebelix.KdtQoshimcha.dll
+09:26:19.274  sawconfig.db LastImportFileName: 1 ta moslik; zaxira ish fayli: yo'q. Xaritada list ko'ringach fayl listdan olinadi.
+09:26:19.278  Rele: COM250: Порт 'COM250' не существует.
+09:26:20.850  "Ширина обработки" maydoni topildi (balka ostidagi eni shu yerdan)
+09:26:20.852  "Total sawing length" maydoni topildi (arra metraji shu yerdan)
+09:26:20.855  btnScoringSaw: System.Windows.Forms.Panel; bool xossalar: AutoSize=False TabStop=False AutoScroll=False ; BackColor=Color [IndianRed]
+09:26:20.860  Bosim kartasi: KDT tugmasi btnScoringSaw 86x86; konteynerlar: pnlAutoButtons Panel 474x298 <- OperationForm Form 1910x760
+09:26:20.864  Bosim kartasi joyi: 8,194 454x98 (konteyner pnlAutoButtons Panel 474x298, tugmalar paneli)
+09:26:20.865  Bosim kartasi konteyneri: pnlAutoButtons Panel
+09:26:20.868  KDT asboblar paneliga MebeliX tugmasi qo'shildi (ToolStrip1)
+09:26:20.875  Xarita maydonlari: chizuvchi=hQ3wZ, graphic=tQ8vLm2Xa, opb=kP8xQ : SStruct, rang=cK2mXs4Vb, hodisa=GetTargetBoardShowCode
+09:26:20.876  Xarita paneli ulandi: SinovRasm (pnlCutPanel1)
+09:26:20.876  Xarita maydonlari: chizuvchi=hQ3wZ, graphic=tQ8vLm2Xa, opb=kP8xQ : SStruct, rang=cK2mXs4Vb, hodisa=GetTargetBoardShowCode
+09:26:20.876  Xarita paneli ulandi: SinovRasm (pnlCutPanel0)
+09:26:20.886  Ish fayli (xaritadagi listdan): C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar test.xml
+09:26:20.896  Bog'lash diagnostikasi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar test.xml [listdan], KDT listi 2750x1830 noSameId=1, 15 detal -> XML panel1; id bo'yicha mos 15, kod+o'lcham 0, topilmadi 0
+  tb 1036 5.5,2444.5 106x300 | PI pc=18 kod=26 PanelNo=0 Out=0 Prod=1 cut=106x300 | id-> 1036/panel1/t1/pc18/L18/106x300 | => 1036/panel1/pc18/L18/nostd (id)
+  tb 1038 116,2444.5 360x300 tex | PI pc=20 kod=28 PanelNo=0 Out=0 Prod=2 cut=360x300 | id-> 1038/panel1/t1/pc20/L0/360x300 | => 1038/panel1/pc20/L0/tex (id)
+  tb 1040 480.5,2444.5 360x300 tex | PI pc=20 kod=28 PanelNo=0 Out=0 Prod=3 cut=360x300 | id-> 1040/panel1/t1/pc20/L0/360x300 | => 1040/panel1/pc20/L0/tex (id)
+  tb 1042 845,2444.5 360x300 | PI pc=38 kod=46 PanelNo=0 Out=0 Prod=4 cut=360x300 | id-> 1042/panel1/t1/pc38/L0/360x300 | => 1042/panel1/pc38/L0 (id)
+  tb 1044 1209.5,2444.5 360x300 | PI pc=38 kod=46 PanelNo=0 Out=0 Prod=5 cut=360x300 | id-> 1044/panel1/t1/pc38/L0/360x300 | => 1044/panel1/pc38/L0 (id)
+  tb 1048 1574,2447.25 250x292 | PI pc=45 kod=10 PanelNo=0 Out=0 Prod=6 cut=292x250 | id-> 1048/panel1/t1/pc45/L0/292x250 | => 1048/panel1/pc45/L0 (id)
+  tb 1018 5.5,1990 418x450 | PI pc=11 kod=19 PanelNo=0 Out=0 Prod=7 cut=418x450 | id-> 1018/panel1/t1/pc11/L0/418x450 | => 1018/panel1/pc11/L0 (id)
+  tb 1020 428,1990 418x450 | PI pc=29 kod=37 PanelNo=0 Out=0 Prod=8 cut=418x450 | id-> 1020/panel1/t1/pc29/L0/418x450 | => 1020/panel1/pc29/L0 (id)
+  tb 1022 850.5,1990 350x450 | PI pc=9 kod=17 PanelNo=0 Out=0 Prod=9 cut=350x450 | id-> 1022/panel1/t1/pc9/L0/350x450 | => 1022/panel1/pc9/L0 (id)
+  tb 1030 1516.5,1992.75 307x418 | PI pc=8 kod=16 PanelNo=0 Out=0 Prod=10 cut=418x307 | id-> 1030/panel1/t1/pc8/L0/418x307 | => 1030/panel1/pc8/L0 (id)
+  tb 1026 1205,1992.75 307x418 | PI pc=26 kod=34 PanelNo=0 Out=0 Prod=11 cut=418x307 | id-> 1026/panel1/t1/pc26/L0/418x307 | => 1026/panel1/pc26/L0 (id)
+  tb 1004 5.5,5.5 780x1980 | PI pc=44 kod=9 PanelNo=0 Out=0 Prod=12 cut=780x1980 | id-> 1004/panel1/t1/pc44/L0/780x1980 | => 1004/panel1/pc44/L0 (id)
+  tb 1006 790,5.5 780x1980 | PI pc=44 kod=9 PanelNo=0 Out=0 Prod=13 cut=780x1980 | id-> 1006/panel1/t1/pc44/L0/780x1980 | => 1006/panel1/pc44/L0 (id)
+  tb 1010 1574.5,8.25 250x1600 | PI pc=46 kod=11 PanelNo=0 Out=0 Prod=14 cut=1600x250 | id-> 1010/panel1/t1/pc46/L0/1600x250 | => 1010/panel1/pc46/L0 (id)
+  tb 1012 1574.5,1612.75 250x292 | PI pc=45 kod=10 PanelNo=0 Out=0 Prod=15 cut=292x250 | id-> 1012/panel1/t1/pc45/L0/292x250 | => 1012/panel1/pc45/L0 (id)
+09:26:20.903  DIQQAT: 1343 Sarvar test.xml panel1 «ombordan» (mebelix_qoldiq_list) deb belgilangan, lekin 2750x1830 (sozlama) — butun list o'lchami; list KDT rangida qoladi (sozlama StandartListlar / shu ishdagi oddiy listlar)
+09:26:20.904  Kesilayotgan detallar: SStruct.GetCurrentCutIdHashtableMultiple(indeks)
+09:26:20.933  Tekstura: 1343 Sarvar test.xml list panel1 (1830x2750) — vertikal (teksturali detallar 6:4)
+09:26:20.953  Bog'lash diagnostikasi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar test.xml [listdan], KDT listi 2750x1830 noSameId=3, 21 detal -> XML panel3; id bo'yicha mos 21, kod+o'lcham 0, topilmadi 0
+  tb 1204 0,1666 1830x1084 qoldiq | PI pc=O1 kod=O1 PanelNo=2 Out=0 Prod=1 cut=1084x1830 | id-> 1204/panel3/t3/pcO1/L0/1084x1830 | => 1204/panel3/pcO1/L0 (id)
+  tb 1202 5.5,1601.5 1665x60 | PI pc=5 kod=6 PanelNo=2 Out=0 Prod=2 cut=1665x60 | id-> 1202/panel3/t1/pc5/L0/1665x60 | => 1202/panel3/pc5/L0 (id)
+  tb 1182 5.5,1461 300x136 | PI pc=42 kod=50 PanelNo=2 Out=0 Prod=3 cut=300x136 | id-> 1182/panel3/t1/pc42/L0/300x136 | => 1182/panel3/pc42/L0 (id)
+  tb 1184 310,1461 300x136 | PI pc=43 kod=51 PanelNo=2 Out=0 Prod=4 cut=300x136 | id-> 1184/panel3/t1/pc43/L0/300x136 | => 1184/panel3/pc43/L0 (id)
+  tb 1196 1223.5,1463.75 418x60 | PI pc=32 kod=40 PanelNo=2 Out=0 Prod=5 cut=60x418 | id-> 1196/panel3/t1/pc32/L0/60x418 | => 1196/panel3/pc32/L0 (id)
+  tb 1192 919,1463.75 300x106 | PI pc=37 kod=45 PanelNo=2 Out=0 Prod=6 cut=106x300 | id-> 1192/panel3/t1/pc37/L0/106x300 | => 1192/panel3/pc37/L0/nostd (id)
+  tb 1188 614.5,1463.75 300x106 | PI pc=36 kod=44 PanelNo=2 Out=0 Prod=7 cut=106x300 | id-> 1188/panel3/t1/pc36/L0/106x300 | => 1188/panel3/pc36/L0/nostd (id)
+  tb 1176 5.5,1206.5 1600x250 | PI pc=48 kod=13 PanelNo=2 Out=0 Prod=8 cut=1600x250 | id-> 1176/panel3/t1/pc48/L0/1600x250 | => 1176/panel3/pc48/L0 (id)
+  tb 1170 5.5,952 1600x250 | PI pc=48 kod=13 PanelNo=2 Out=0 Prod=9 cut=1600x250 | id-> 1170/panel3/t1/pc48/L0/1600x250 | => 1170/panel3/pc48/L0 (id)
+  tb 1164 5.5,697.5 1600x250 | PI pc=47 kod=12 PanelNo=2 Out=0 Prod=10 cut=1600x250 | id-> 1164/panel3/t1/pc47/L0/1600x250 | => 1164/panel3/pc47/L0 (id)
+  tb 1132 5.5,360 418x333 | PI pc=31 kod=39 PanelNo=2 Out=0 Prod=11 cut=418x333 | id-> 1132/panel3/t1/pc31/L0/418x333 | => 1132/panel3/pc31/L0 (id)
+  tb 1158 1718,362.75 106x300 | PI pc=19 kod=27 PanelNo=2 Out=0 Prod=12 cut=300x106 | id-> 1158/panel3/t1/pc19/L0/300x106 | => 1158/panel3/pc19/L0 (id)
+  tb 1150 1353.5,362.75 360x90 | PI pc=34 kod=42 PanelNo=2 Out=0 Prod=13 cut=90x360 | id-> 1150/panel3/t1/pc34/L0/90x360 | => 1150/panel3/pc34/L0 (id)
+  tb 1152 1353.5,457.25 360x90 | PI pc=17 kod=25 PanelNo=2 Out=0 Prod=14 cut=90x360 | id-> 1152/panel3/t1/pc17/L0/90x360 | => 1152/panel3/pc17/L0 (id)
+  tb 1154 1353.5,551.75 360x90 | PI pc=35 kod=43 PanelNo=2 Out=0 Prod=15 cut=90x360 | id-> 1154/panel3/t1/pc35/L0/90x360 | => 1154/panel3/pc35/L0 (id)
+  tb 1144 937,362.75 412x150 | PI pc=15 kod=23 PanelNo=2 Out=0 Prod=16 cut=150x412 | id-> 1144/panel3/t1/pc15/L0/150x412 | => 1144/panel3/pc15/L0 (id)
+  tb 1146 937,517.25 412x150 | PI pc=33 kod=41 PanelNo=2 Out=0 Prod=17 cut=150x412 | id-> 1146/panel3/t1/pc33/L0/150x412 | => 1146/panel3/pc33/L0 (id)
+  tb 1140 682.5,362.75 250x292 | PI pc=50 kod=15 PanelNo=2 Out=0 Prod=18 cut=292x250 | id-> 1140/panel3/t1/pc50/L0/292x250 | => 1140/panel3/pc50/L0 (id)
+  tb 1136 428,362.75 250x292 | PI pc=49 kod=14 PanelNo=2 Out=0 Prod=19 cut=292x250 | id-> 1136/panel3/t1/pc49/L0/292x250 | => 1136/panel3/pc49/L0 (id)
+  tb 1122 5.5,5.5 1633x350 | PI pc=2 kod=3 PanelNo=2 Out=0 Prod=20 cut=1633x350 | id-> 1122/panel3/t1/pc2/L0/1633x350 | => 1122/panel3/pc2/L0 (id)
+  tb 1126 1643,8.25 136x300 | PI pc=24 kod=33 PanelNo=2 Out=0 Prod=21 cut=300x136 | id-> 1126/panel3/t1/pc24/L0/300x136 | => 1126/panel3/pc24/L0 (id)
+09:26:20.960  KDT o'lcham yozuvi: OpBoardDraw.DrawRectSize
+09:26:20.984  Tekstura: 1343 Sarvar test.xml list panel3 (1830x2750) — vertikal (listning uzun tomoni)
+09:26:44.293  MebeliX qo'shimcha 0.2.6 yuklandi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\plugin_mebelix\Mebelix.KdtQoshimcha.dll
+09:26:44.295  sawconfig.db LastImportFileName: 1 ta moslik; zaxira ish fayli: yo'q. Xaritada list ko'ringach fayl listdan olinadi.
+09:26:44.299  Rele: COM250: Порт 'COM250' не существует.
+09:26:45.856  "Ширина обработки" maydoni topildi (balka ostidagi eni shu yerdan)
+09:26:45.857  "Total sawing length" maydoni topildi (arra metraji shu yerdan)
+09:26:45.860  btnScoringSaw: System.Windows.Forms.Panel; bool xossalar: AutoSize=False TabStop=False AutoScroll=False ; BackColor=Color [IndianRed]
+09:26:45.864  Bosim kartasi: KDT tugmasi btnScoringSaw 86x86; konteynerlar: pnlAutoButtons Panel 474x298 <- OperationForm Form 1910x760
+09:26:45.868  Bosim kartasi joyi: 8,194 454x98 (konteyner pnlAutoButtons Panel 474x298, tugmalar paneli)
+09:26:45.868  Bosim kartasi konteyneri: pnlAutoButtons Panel
+09:26:45.871  KDT asboblar paneliga MebeliX tugmasi qo'shildi (ToolStrip1)
+09:26:45.876  Xarita maydonlari: chizuvchi=hQ3wZ, graphic=tQ8vLm2Xa, opb=kP8xQ : SStruct, rang=cK2mXs4Vb, hodisa=GetTargetBoardShowCode
+09:26:45.876  Xarita paneli ulandi: SinovRasm (pnlCutPanel1)
+09:26:45.876  Xarita maydonlari: chizuvchi=hQ3wZ, graphic=tQ8vLm2Xa, opb=kP8xQ : SStruct, rang=cK2mXs4Vb, hodisa=GetTargetBoardShowCode
+09:26:45.876  Xarita paneli ulandi: SinovRasm (pnlCutPanel0)
+09:26:45.885  Ish fayli (xaritadagi listdan): C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar test.xml
+09:26:45.894  Bog'lash diagnostikasi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar test.xml [listdan], KDT listi 2750x1830 noSameId=1, 15 detal -> XML panel1; id bo'yicha mos 15, kod+o'lcham 0, topilmadi 0
+  tb 1036 5.5,2444.5 106x300 | PI pc=18 kod=26 PanelNo=0 Out=0 Prod=1 cut=106x300 | id-> 1036/panel1/t1/pc18/L18/106x300 | => 1036/panel1/pc18/L18/nostd (id)
+  tb 1038 116,2444.5 360x300 tex | PI pc=20 kod=28 PanelNo=0 Out=0 Prod=2 cut=360x300 | id-> 1038/panel1/t1/pc20/L0/360x300 | => 1038/panel1/pc20/L0/tex (id)
+  tb 1040 480.5,2444.5 360x300 tex | PI pc=20 kod=28 PanelNo=0 Out=0 Prod=3 cut=360x300 | id-> 1040/panel1/t1/pc20/L0/360x300 | => 1040/panel1/pc20/L0/tex (id)
+  tb 1042 845,2444.5 360x300 | PI pc=38 kod=46 PanelNo=0 Out=0 Prod=4 cut=360x300 | id-> 1042/panel1/t1/pc38/L0/360x300 | => 1042/panel1/pc38/L0 (id)
+  tb 1044 1209.5,2444.5 360x300 | PI pc=38 kod=46 PanelNo=0 Out=0 Prod=5 cut=360x300 | id-> 1044/panel1/t1/pc38/L0/360x300 | => 1044/panel1/pc38/L0 (id)
+  tb 1048 1574,2447.25 250x292 | PI pc=45 kod=10 PanelNo=0 Out=0 Prod=6 cut=292x250 | id-> 1048/panel1/t1/pc45/L0/292x250 | => 1048/panel1/pc45/L0 (id)
+  tb 1018 5.5,1990 418x450 | PI pc=11 kod=19 PanelNo=0 Out=0 Prod=7 cut=418x450 | id-> 1018/panel1/t1/pc11/L0/418x450 | => 1018/panel1/pc11/L0 (id)
+  tb 1020 428,1990 418x450 | PI pc=29 kod=37 PanelNo=0 Out=0 Prod=8 cut=418x450 | id-> 1020/panel1/t1/pc29/L0/418x450 | => 1020/panel1/pc29/L0 (id)
+  tb 1022 850.5,1990 350x450 | PI pc=9 kod=17 PanelNo=0 Out=0 Prod=9 cut=350x450 | id-> 1022/panel1/t1/pc9/L0/350x450 | => 1022/panel1/pc9/L0 (id)
+  tb 1030 1516.5,1992.75 307x418 | PI pc=8 kod=16 PanelNo=0 Out=0 Prod=10 cut=418x307 | id-> 1030/panel1/t1/pc8/L0/418x307 | => 1030/panel1/pc8/L0 (id)
+  tb 1026 1205,1992.75 307x418 | PI pc=26 kod=34 PanelNo=0 Out=0 Prod=11 cut=418x307 | id-> 1026/panel1/t1/pc26/L0/418x307 | => 1026/panel1/pc26/L0 (id)
+  tb 1004 5.5,5.5 780x1980 | PI pc=44 kod=9 PanelNo=0 Out=0 Prod=12 cut=780x1980 | id-> 1004/panel1/t1/pc44/L0/780x1980 | => 1004/panel1/pc44/L0 (id)
+  tb 1006 790,5.5 780x1980 | PI pc=44 kod=9 PanelNo=0 Out=0 Prod=13 cut=780x1980 | id-> 1006/panel1/t1/pc44/L0/780x1980 | => 1006/panel1/pc44/L0 (id)
+  tb 1010 1574.5,8.25 250x1600 | PI pc=46 kod=11 PanelNo=0 Out=0 Prod=14 cut=1600x250 | id-> 1010/panel1/t1/pc46/L0/1600x250 | => 1010/panel1/pc46/L0 (id)
+  tb 1012 1574.5,1612.75 250x292 | PI pc=45 kod=10 PanelNo=0 Out=0 Prod=15 cut=292x250 | id-> 1012/panel1/t1/pc45/L0/292x250 | => 1012/panel1/pc45/L0 (id)
+09:26:45.895  DIQQAT: 1343 Sarvar test.xml panel1 «ombordan» (mebelix_qoldiq_list) deb belgilangan, lekin 2750x1830 (shu ishdagi oddiy list panel2) — butun list o'lchami; list KDT rangida qoladi (sozlama StandartListlar / shu ishdagi oddiy listlar)
+09:26:45.895  Kesilayotgan detallar: SStruct.GetCurrentCutIdHashtableMultiple(indeks)
+09:26:45.923  Tekstura: 1343 Sarvar test.xml list panel1 (1830x2750) — vertikal (teksturali detallar 6:4)
+09:26:45.944  Bog'lash diagnostikasi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar test.xml [listdan], KDT listi 2750x1830 noSameId=3, 21 detal -> XML panel3; id bo'yicha mos 21, kod+o'lcham 0, topilmadi 0
+  tb 1204 0,1666 1830x1084 qoldiq | PI pc=O1 kod=O1 PanelNo=2 Out=0 Prod=1 cut=1084x1830 | id-> 1204/panel3/t3/pcO1/L0/1084x1830 | => 1204/panel3/pcO1/L0 (id)
+  tb 1202 5.5,1601.5 1665x60 | PI pc=5 kod=6 PanelNo=2 Out=0 Prod=2 cut=1665x60 | id-> 1202/panel3/t1/pc5/L0/1665x60 | => 1202/panel3/pc5/L0 (id)
+  tb 1182 5.5,1461 300x136 | PI pc=42 kod=50 PanelNo=2 Out=0 Prod=3 cut=300x136 | id-> 1182/panel3/t1/pc42/L0/300x136 | => 1182/panel3/pc42/L0 (id)
+  tb 1184 310,1461 300x136 | PI pc=43 kod=51 PanelNo=2 Out=0 Prod=4 cut=300x136 | id-> 1184/panel3/t1/pc43/L0/300x136 | => 1184/panel3/pc43/L0 (id)
+  tb 1196 1223.5,1463.75 418x60 | PI pc=32 kod=40 PanelNo=2 Out=0 Prod=5 cut=60x418 | id-> 1196/panel3/t1/pc32/L0/60x418 | => 1196/panel3/pc32/L0 (id)
+  tb 1192 919,1463.75 300x106 | PI pc=37 kod=45 PanelNo=2 Out=0 Prod=6 cut=106x300 | id-> 1192/panel3/t1/pc37/L0/106x300 | => 1192/panel3/pc37/L0/nostd (id)
+  tb 1188 614.5,1463.75 300x106 | PI pc=36 kod=44 PanelNo=2 Out=0 Prod=7 cut=106x300 | id-> 1188/panel3/t1/pc36/L0/106x300 | => 1188/panel3/pc36/L0/nostd (id)
+  tb 1176 5.5,1206.5 1600x250 | PI pc=48 kod=13 PanelNo=2 Out=0 Prod=8 cut=1600x250 | id-> 1176/panel3/t1/pc48/L0/1600x250 | => 1176/panel3/pc48/L0 (id)
+  tb 1170 5.5,952 1600x250 | PI pc=48 kod=13 PanelNo=2 Out=0 Prod=9 cut=1600x250 | id-> 1170/panel3/t1/pc48/L0/1600x250 | => 1170/panel3/pc48/L0 (id)
+  tb 1164 5.5,697.5 1600x250 | PI pc=47 kod=12 PanelNo=2 Out=0 Prod=10 cut=1600x250 | id-> 1164/panel3/t1/pc47/L0/1600x250 | => 1164/panel3/pc47/L0 (id)
+  tb 1132 5.5,360 418x333 | PI pc=31 kod=39 PanelNo=2 Out=0 Prod=11 cut=418x333 | id-> 1132/panel3/t1/pc31/L0/418x333 | => 1132/panel3/pc31/L0 (id)
+  tb 1158 1718,362.75 106x300 | PI pc=19 kod=27 PanelNo=2 Out=0 Prod=12 cut=300x106 | id-> 1158/panel3/t1/pc19/L0/300x106 | => 1158/panel3/pc19/L0 (id)
+  tb 1150 1353.5,362.75 360x90 | PI pc=34 kod=42 PanelNo=2 Out=0 Prod=13 cut=90x360 | id-> 1150/panel3/t1/pc34/L0/90x360 | => 1150/panel3/pc34/L0 (id)
+  tb 1152 1353.5,457.25 360x90 | PI pc=17 kod=25 PanelNo=2 Out=0 Prod=14 cut=90x360 | id-> 1152/panel3/t1/pc17/L0/90x360 | => 1152/panel3/pc17/L0 (id)
+  tb 1154 1353.5,551.75 360x90 | PI pc=35 kod=43 PanelNo=2 Out=0 Prod=15 cut=90x360 | id-> 1154/panel3/t1/pc35/L0/90x360 | => 1154/panel3/pc35/L0 (id)
+  tb 1144 937,362.75 412x150 | PI pc=15 kod=23 PanelNo=2 Out=0 Prod=16 cut=150x412 | id-> 1144/panel3/t1/pc15/L0/150x412 | => 1144/panel3/pc15/L0 (id)
+  tb 1146 937,517.25 412x150 | PI pc=33 kod=41 PanelNo=2 Out=0 Prod=17 cut=150x412 | id-> 1146/panel3/t1/pc33/L0/150x412 | => 1146/panel3/pc33/L0 (id)
+  tb 1140 682.5,362.75 250x292 | PI pc=50 kod=15 PanelNo=2 Out=0 Prod=18 cut=292x250 | id-> 1140/panel3/t1/pc50/L0/292x250 | => 1140/panel3/pc50/L0 (id)
+  tb 1136 428,362.75 250x292 | PI pc=49 kod=14 PanelNo=2 Out=0 Prod=19 cut=292x250 | id-> 1136/panel3/t1/pc49/L0/292x250 | => 1136/panel3/pc49/L0 (id)
+  tb 1122 5.5,5.5 1633x350 | PI pc=2 kod=3 PanelNo=2 Out=0 Prod=20 cut=1633x350 | id-> 1122/panel3/t1/pc2/L0/1633x350 | => 1122/panel3/pc2/L0 (id)
+  tb 1126 1643,8.25 136x300 | PI pc=24 kod=33 PanelNo=2 Out=0 Prod=21 cut=300x136 | id-> 1126/panel3/t1/pc24/L0/300x136 | => 1126/panel3/pc24/L0 (id)
+09:26:45.950  KDT o'lcham yozuvi: OpBoardDraw.DrawRectSize
+09:26:45.975  Tekstura: 1343 Sarvar test.xml list panel3 (1830x2750) — vertikal (listning uzun tomoni)
+09:27:09.216  MebeliX qo'shimcha 0.2.6 yuklandi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\plugin_mebelix\Mebelix.KdtQoshimcha.dll
+09:27:09.218  sawconfig.db LastImportFileName: 1 ta moslik; zaxira ish fayli: yo'q. Xaritada list ko'ringach fayl listdan olinadi.
+09:27:09.222  Rele: COM250: Порт 'COM250' не существует.
+09:27:10.780  "Ширина обработки" maydoni topildi (balka ostidagi eni shu yerdan)
+09:27:10.781  "Total sawing length" maydoni topildi (arra metraji shu yerdan)
+09:27:10.784  btnScoringSaw: System.Windows.Forms.Panel; bool xossalar: AutoSize=False TabStop=False AutoScroll=False ; BackColor=Color [IndianRed]
+09:27:10.789  Bosim kartasi: KDT tugmasi btnScoringSaw 86x86; konteynerlar: pnlAutoButtons Panel 474x298 <- OperationForm Form 1910x760
+09:27:10.793  Bosim kartasi joyi: 8,194 454x98 (konteyner pnlAutoButtons Panel 474x298, tugmalar paneli)
+09:27:10.794  Bosim kartasi konteyneri: pnlAutoButtons Panel
+09:27:10.797  KDT asboblar paneliga MebeliX tugmasi qo'shildi (ToolStrip1)
+09:27:10.801  Xarita maydonlari: chizuvchi=hQ3wZ, graphic=tQ8vLm2Xa, opb=kP8xQ : SStruct, rang=cK2mXs4Vb, hodisa=GetTargetBoardShowCode
+09:27:10.802  Xarita paneli ulandi: SinovRasm (pnlCutPanel1)
+09:27:10.802  Xarita maydonlari: chizuvchi=hQ3wZ, graphic=tQ8vLm2Xa, opb=kP8xQ : SStruct, rang=cK2mXs4Vb, hodisa=GetTargetBoardShowCode
+09:27:10.802  Xarita paneli ulandi: SinovRasm (pnlCutPanel0)
+09:27:10.812  Ish fayli (xaritadagi listdan): C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar hammasi qoldiq.xml
+09:27:10.820  Bog'lash diagnostikasi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar hammasi qoldiq.xml [listdan], KDT listi 2750x1830 noSameId=1, 15 detal -> XML panel1; id bo'yicha mos 15, kod+o'lcham 0, topilmadi 0
+  tb 1036 5.5,2444.5 106x300 | PI pc=18 kod=26 PanelNo=0 Out=0 Prod=1 cut=106x300 | id-> 1036/panel1/t1/pc18/L18/106x300 | => 1036/panel1/pc18/L18/nostd (id)
+  tb 1038 116,2444.5 360x300 tex | PI pc=20 kod=28 PanelNo=0 Out=0 Prod=2 cut=360x300 | id-> 1038/panel1/t1/pc20/L0/360x300 | => 1038/panel1/pc20/L0/tex (id)
+  tb 1040 480.5,2444.5 360x300 tex | PI pc=20 kod=28 PanelNo=0 Out=0 Prod=3 cut=360x300 | id-> 1040/panel1/t1/pc20/L0/360x300 | => 1040/panel1/pc20/L0/tex (id)
+  tb 1042 845,2444.5 360x300 | PI pc=38 kod=46 PanelNo=0 Out=0 Prod=4 cut=360x300 | id-> 1042/panel1/t1/pc38/L0/360x300 | => 1042/panel1/pc38/L0 (id)
+  tb 1044 1209.5,2444.5 360x300 | PI pc=38 kod=46 PanelNo=0 Out=0 Prod=5 cut=360x300 | id-> 1044/panel1/t1/pc38/L0/360x300 | => 1044/panel1/pc38/L0 (id)
+  tb 1048 1574,2447.25 250x292 | PI pc=45 kod=10 PanelNo=0 Out=0 Prod=6 cut=292x250 | id-> 1048/panel1/t1/pc45/L0/292x250 | => 1048/panel1/pc45/L0 (id)
+  tb 1018 5.5,1990 418x450 | PI pc=11 kod=19 PanelNo=0 Out=0 Prod=7 cut=418x450 | id-> 1018/panel1/t1/pc11/L0/418x450 | => 1018/panel1/pc11/L0 (id)
+  tb 1020 428,1990 418x450 | PI pc=29 kod=37 PanelNo=0 Out=0 Prod=8 cut=418x450 | id-> 1020/panel1/t1/pc29/L0/418x450 | => 1020/panel1/pc29/L0 (id)
+  tb 1022 850.5,1990 350x450 | PI pc=9 kod=17 PanelNo=0 Out=0 Prod=9 cut=350x450 | id-> 1022/panel1/t1/pc9/L0/350x450 | => 1022/panel1/pc9/L0 (id)
+  tb 1030 1516.5,1992.75 307x418 | PI pc=8 kod=16 PanelNo=0 Out=0 Prod=10 cut=418x307 | id-> 1030/panel1/t1/pc8/L0/418x307 | => 1030/panel1/pc8/L0 (id)
+  tb 1026 1205,1992.75 307x418 | PI pc=26 kod=34 PanelNo=0 Out=0 Prod=11 cut=418x307 | id-> 1026/panel1/t1/pc26/L0/418x307 | => 1026/panel1/pc26/L0 (id)
+  tb 1004 5.5,5.5 780x1980 | PI pc=44 kod=9 PanelNo=0 Out=0 Prod=12 cut=780x1980 | id-> 1004/panel1/t1/pc44/L0/780x1980 | => 1004/panel1/pc44/L0 (id)
+  tb 1006 790,5.5 780x1980 | PI pc=44 kod=9 PanelNo=0 Out=0 Prod=13 cut=780x1980 | id-> 1006/panel1/t1/pc44/L0/780x1980 | => 1006/panel1/pc44/L0 (id)
+  tb 1010 1574.5,8.25 250x1600 | PI pc=46 kod=11 PanelNo=0 Out=0 Prod=14 cut=1600x250 | id-> 1010/panel1/t1/pc46/L0/1600x250 | => 1010/panel1/pc46/L0 (id)
+  tb 1012 1574.5,1612.75 250x292 | PI pc=45 kod=10 PanelNo=0 Out=0 Prod=15 cut=292x250 | id-> 1012/panel1/t1/pc45/L0/292x250 | => 1012/panel1/pc45/L0 (id)
+09:27:10.825  Kesilayotgan detallar: SStruct.GetCurrentCutIdHashtableMultiple(indeks)
+09:27:10.830  KDT o'lcham yozuvi: OpBoardDraw.DrawRectSize
+09:27:10.872  Tekstura: 1343 Sarvar hammasi qoldiq.xml list panel1 (1830x2750) — vertikal (teksturali detallar 2:0)
+09:27:10.897  Bog'lash diagnostikasi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar hammasi qoldiq.xml [listdan], KDT listi 2750x1830 noSameId=3, 21 detal -> XML panel3; id bo'yicha mos 21, kod+o'lcham 0, topilmadi 0
+  tb 1204 0,1666 1830x1084 qoldiq | PI pc=O1 kod=O1 PanelNo=2 Out=0 Prod=1 cut=1084x1830 | id-> 1204/panel3/t3/pcO1/L0/1084x1830 | => 1204/panel3/pcO1/L0 (id)
+  tb 1202 5.5,1601.5 1665x60 | PI pc=5 kod=6 PanelNo=2 Out=0 Prod=2 cut=1665x60 | id-> 1202/panel3/t1/pc5/L0/1665x60 | => 1202/panel3/pc5/L0 (id)
+  tb 1182 5.5,1461 300x136 | PI pc=42 kod=50 PanelNo=2 Out=0 Prod=3 cut=300x136 | id-> 1182/panel3/t1/pc42/L0/300x136 | => 1182/panel3/pc42/L0 (id)
+  tb 1184 310,1461 300x136 | PI pc=43 kod=51 PanelNo=2 Out=0 Prod=4 cut=300x136 | id-> 1184/panel3/t1/pc43/L0/300x136 | => 1184/panel3/pc43/L0 (id)
+  tb 1196 1223.5,1463.75 418x60 | PI pc=32 kod=40 PanelNo=2 Out=0 Prod=5 cut=60x418 | id-> 1196/panel3/t1/pc32/L0/60x418 | => 1196/panel3/pc32/L0 (id)
+  tb 1192 919,1463.75 300x106 | PI pc=37 kod=45 PanelNo=2 Out=0 Prod=6 cut=106x300 | id-> 1192/panel3/t1/pc37/L0/106x300 | => 1192/panel3/pc37/L0/nostd (id)
+  tb 1188 614.5,1463.75 300x106 | PI pc=36 kod=44 PanelNo=2 Out=0 Prod=7 cut=106x300 | id-> 1188/panel3/t1/pc36/L0/106x300 | => 1188/panel3/pc36/L0/nostd (id)
+  tb 1176 5.5,1206.5 1600x250 | PI pc=48 kod=13 PanelNo=2 Out=0 Prod=8 cut=1600x250 | id-> 1176/panel3/t1/pc48/L0/1600x250 | => 1176/panel3/pc48/L0 (id)
+  tb 1170 5.5,952 1600x250 | PI pc=48 kod=13 PanelNo=2 Out=0 Prod=9 cut=1600x250 | id-> 1170/panel3/t1/pc48/L0/1600x250 | => 1170/panel3/pc48/L0 (id)
+  tb 1164 5.5,697.5 1600x250 | PI pc=47 kod=12 PanelNo=2 Out=0 Prod=10 cut=1600x250 | id-> 1164/panel3/t1/pc47/L0/1600x250 | => 1164/panel3/pc47/L0 (id)
+  tb 1132 5.5,360 418x333 | PI pc=31 kod=39 PanelNo=2 Out=0 Prod=11 cut=418x333 | id-> 1132/panel3/t1/pc31/L0/418x333 | => 1132/panel3/pc31/L0 (id)
+  tb 1158 1718,362.75 106x300 | PI pc=19 kod=27 PanelNo=2 Out=0 Prod=12 cut=300x106 | id-> 1158/panel3/t1/pc19/L0/300x106 | => 1158/panel3/pc19/L0 (id)
+  tb 1150 1353.5,362.75 360x90 | PI pc=34 kod=42 PanelNo=2 Out=0 Prod=13 cut=90x360 | id-> 1150/panel3/t1/pc34/L0/90x360 | => 1150/panel3/pc34/L0 (id)
+  tb 1152 1353.5,457.25 360x90 | PI pc=17 kod=25 PanelNo=2 Out=0 Prod=14 cut=90x360 | id-> 1152/panel3/t1/pc17/L0/90x360 | => 1152/panel3/pc17/L0 (id)
+  tb 1154 1353.5,551.75 360x90 | PI pc=35 kod=43 PanelNo=2 Out=0 Prod=15 cut=90x360 | id-> 1154/panel3/t1/pc35/L0/90x360 | => 1154/panel3/pc35/L0 (id)
+  tb 1144 937,362.75 412x150 | PI pc=15 kod=23 PanelNo=2 Out=0 Prod=16 cut=150x412 | id-> 1144/panel3/t1/pc15/L0/150x412 | => 1144/panel3/pc15/L0 (id)
+  tb 1146 937,517.25 412x150 | PI pc=33 kod=41 PanelNo=2 Out=0 Prod=17 cut=150x412 | id-> 1146/panel3/t1/pc33/L0/150x412 | => 1146/panel3/pc33/L0 (id)
+  tb 1140 682.5,362.75 250x292 | PI pc=50 kod=15 PanelNo=2 Out=0 Prod=18 cut=292x250 | id-> 1140/panel3/t1/pc50/L0/292x250 | => 1140/panel3/pc50/L0 (id)
+  tb 1136 428,362.75 250x292 | PI pc=49 kod=14 PanelNo=2 Out=0 Prod=19 cut=292x250 | id-> 1136/panel3/t1/pc49/L0/292x250 | => 1136/panel3/pc49/L0 (id)
+  tb 1122 5.5,5.5 1633x350 | PI pc=2 kod=3 PanelNo=2 Out=0 Prod=20 cut=1633x350 | id-> 1122/panel3/t1/pc2/L0/1633x350 | => 1122/panel3/pc2/L0 (id)
+  tb 1126 1643,8.25 136x300 | PI pc=24 kod=33 PanelNo=2 Out=0 Prod=21 cut=300x136 | id-> 1126/panel3/t1/pc24/L0/300x136 | => 1126/panel3/pc24/L0 (id)
+09:27:10.902  KDT o'lcham yozuvi: OpBoardDraw.DrawRectSize
+09:27:10.948  Tekstura: 1343 Sarvar hammasi qoldiq.xml list panel3 (1830x2750) — vertikal (listning uzun tomoni)
+09:45:39.115  MebeliX qo'shimcha 0.2.7 yuklandi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\plugin_mebelix\Mebelix.KdtQoshimcha.dll
+09:45:39.117  sawconfig.db LastImportFileName: 1 ta moslik; zaxira ish fayli: yo'q. Xaritada list ko'ringach fayl listdan olinadi.
+09:45:39.121  Rele: COM250: Порт 'COM250' не существует.
+09:45:40.710  "Ширина обработки" maydoni topildi (balka ostidagi eni shu yerdan)
+09:45:40.711  "Total sawing length" maydoni topildi (arra metraji shu yerdan)
+09:45:40.715  btnScoringSaw: System.Windows.Forms.Panel; bool xossalar: AutoSize=False TabStop=False AutoScroll=False ; BackColor=Color [IndianRed]
+09:45:40.723  Bosim kartasi: KDT tugmasi btnScoringSaw 86x86; konteynerlar: pnlAutoButtons Panel 474x298 <- OperationForm Form 1910x760
+09:45:40.727  Bosim kartasi joyi: 8,194 454x98 (konteyner pnlAutoButtons Panel 474x298, tugmalar paneli)
+09:45:40.727  Bosim kartasi konteyneri: pnlAutoButtons Panel
+09:45:40.730  KDT asboblar paneliga MebeliX tugmasi qo'shildi (ToolStrip1)
+09:45:40.739  Xarita maydonlari: chizuvchi=hQ3wZ, graphic=tQ8vLm2Xa, opb=kP8xQ : SStruct, rang=cK2mXs4Vb, hodisa=GetTargetBoardShowCode
+09:45:40.739  Xarita paneli ulandi: SinovRasm (pnlCutPanel1)
+09:45:40.740  Xarita maydonlari: chizuvchi=hQ3wZ, graphic=tQ8vLm2Xa, opb=kP8xQ : SStruct, rang=cK2mXs4Vb, hodisa=GetTargetBoardShowCode
+09:45:40.740  Xarita paneli ulandi: SinovRasm (pnlCutPanel0)
+09:45:40.748  Ish fayli (xaritadagi listdan): C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar test.xml
+09:45:40.759  Bog'lash diagnostikasi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar test.xml [listdan], KDT listi 2750x1830 noSameId=1, 15 detal -> XML panel1; id bo'yicha mos 15, kod+o'lcham 0, topilmadi 0
+  tb 1036 5.5,2444.5 106x300 | PI pc=18 kod=26 PanelNo=0 Out=0 Prod=1 cut=106x300 | id-> 1036/panel1/t1/pc18/L18/106x300 | => 1036/panel1/pc18/L18/nostd (id)
+  tb 1038 116,2444.5 360x300 tex | PI pc=20 kod=28 PanelNo=0 Out=0 Prod=2 cut=360x300 | id-> 1038/panel1/t1/pc20/L0/360x300 | => 1038/panel1/pc20/L0/tex (id)
+  tb 1040 480.5,2444.5 360x300 tex | PI pc=20 kod=28 PanelNo=0 Out=0 Prod=3 cut=360x300 | id-> 1040/panel1/t1/pc20/L0/360x300 | => 1040/panel1/pc20/L0/tex (id)
+  tb 1042 845,2444.5 360x300 | PI pc=38 kod=46 PanelNo=0 Out=0 Prod=4 cut=360x300 | id-> 1042/panel1/t1/pc38/L0/360x300 | => 1042/panel1/pc38/L0 (id)
+  tb 1044 1209.5,2444.5 360x300 | PI pc=38 kod=46 PanelNo=0 Out=0 Prod=5 cut=360x300 | id-> 1044/panel1/t1/pc38/L0/360x300 | => 1044/panel1/pc38/L0 (id)
+  tb 1048 1574,2447.25 250x292 | PI pc=45 kod=10 PanelNo=0 Out=0 Prod=6 cut=292x250 | id-> 1048/panel1/t1/pc45/L0/292x250 | => 1048/panel1/pc45/L0 (id)
+  tb 1018 5.5,1990 418x450 | PI pc=11 kod=19 PanelNo=0 Out=0 Prod=7 cut=418x450 | id-> 1018/panel1/t1/pc11/L0/418x450 | => 1018/panel1/pc11/L0 (id)
+  tb 1020 428,1990 418x450 | PI pc=29 kod=37 PanelNo=0 Out=0 Prod=8 cut=418x450 | id-> 1020/panel1/t1/pc29/L0/418x450 | => 1020/panel1/pc29/L0 (id)
+  tb 1022 850.5,1990 350x450 | PI pc=9 kod=17 PanelNo=0 Out=0 Prod=9 cut=350x450 | id-> 1022/panel1/t1/pc9/L0/350x450 | => 1022/panel1/pc9/L0 (id)
+  tb 1030 1516.5,1992.75 307x418 | PI pc=8 kod=16 PanelNo=0 Out=0 Prod=10 cut=418x307 | id-> 1030/panel1/t1/pc8/L0/418x307 | => 1030/panel1/pc8/L0 (id)
+  tb 1026 1205,1992.75 307x418 | PI pc=26 kod=34 PanelNo=0 Out=0 Prod=11 cut=418x307 | id-> 1026/panel1/t1/pc26/L0/418x307 | => 1026/panel1/pc26/L0 (id)
+  tb 1004 5.5,5.5 780x1980 | PI pc=44 kod=9 PanelNo=0 Out=0 Prod=12 cut=780x1980 | id-> 1004/panel1/t1/pc44/L0/780x1980 | => 1004/panel1/pc44/L0 (id)
+  tb 1006 790,5.5 780x1980 | PI pc=44 kod=9 PanelNo=0 Out=0 Prod=13 cut=780x1980 | id-> 1006/panel1/t1/pc44/L0/780x1980 | => 1006/panel1/pc44/L0 (id)
+  tb 1010 1574.5,8.25 250x1600 | PI pc=46 kod=11 PanelNo=0 Out=0 Prod=14 cut=1600x250 | id-> 1010/panel1/t1/pc46/L0/1600x250 | => 1010/panel1/pc46/L0 (id)
+  tb 1012 1574.5,1612.75 250x292 | PI pc=45 kod=10 PanelNo=0 Out=0 Prod=15 cut=292x250 | id-> 1012/panel1/t1/pc45/L0/292x250 | => 1012/panel1/pc45/L0 (id)
+09:45:40.762  DIQQAT: 1343 Sarvar test.xml panel1 «ombordan» (mebelix_qoldiq_list) deb belgilangan, lekin 2750x1830 (sozlama) — butun list o'lchami; list KDT rangida qoladi (sozlama StandartListlar / shu ishdagi oddiy listlar)
+09:45:40.763  Kesilayotgan detallar: SStruct.GetCurrentCutIdHashtableMultiple(indeks)
+09:45:40.793  Tekstura: 1343 Sarvar test.xml list panel1 (1830x2750) — vertikal (teksturali detallar 6:4)
+09:45:40.816  Bog'lash diagnostikasi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar test.xml [listdan], KDT listi 2750x1830 noSameId=3, 21 detal -> XML panel3; id bo'yicha mos 21, kod+o'lcham 0, topilmadi 0
+  tb 1204 0,1666 1830x1084 qoldiq | PI pc=O1 kod=O1 PanelNo=2 Out=0 Prod=1 cut=1084x1830 | id-> 1204/panel3/t3/pcO1/L0/1084x1830 | => 1204/panel3/pcO1/L0 (id)
+  tb 1202 5.5,1601.5 1665x60 | PI pc=5 kod=6 PanelNo=2 Out=0 Prod=2 cut=1665x60 | id-> 1202/panel3/t1/pc5/L0/1665x60 | => 1202/panel3/pc5/L0 (id)
+  tb 1182 5.5,1461 300x136 | PI pc=42 kod=50 PanelNo=2 Out=0 Prod=3 cut=300x136 | id-> 1182/panel3/t1/pc42/L0/300x136 | => 1182/panel3/pc42/L0 (id)
+  tb 1184 310,1461 300x136 | PI pc=43 kod=51 PanelNo=2 Out=0 Prod=4 cut=300x136 | id-> 1184/panel3/t1/pc43/L0/300x136 | => 1184/panel3/pc43/L0 (id)
+  tb 1196 1223.5,1463.75 418x60 | PI pc=32 kod=40 PanelNo=2 Out=0 Prod=5 cut=60x418 | id-> 1196/panel3/t1/pc32/L0/60x418 | => 1196/panel3/pc32/L0 (id)
+  tb 1192 919,1463.75 300x106 | PI pc=37 kod=45 PanelNo=2 Out=0 Prod=6 cut=106x300 | id-> 1192/panel3/t1/pc37/L0/106x300 | => 1192/panel3/pc37/L0/nostd (id)
+  tb 1188 614.5,1463.75 300x106 | PI pc=36 kod=44 PanelNo=2 Out=0 Prod=7 cut=106x300 | id-> 1188/panel3/t1/pc36/L0/106x300 | => 1188/panel3/pc36/L0/nostd (id)
+  tb 1176 5.5,1206.5 1600x250 | PI pc=48 kod=13 PanelNo=2 Out=0 Prod=8 cut=1600x250 | id-> 1176/panel3/t1/pc48/L0/1600x250 | => 1176/panel3/pc48/L0 (id)
+  tb 1170 5.5,952 1600x250 | PI pc=48 kod=13 PanelNo=2 Out=0 Prod=9 cut=1600x250 | id-> 1170/panel3/t1/pc48/L0/1600x250 | => 1170/panel3/pc48/L0 (id)
+  tb 1164 5.5,697.5 1600x250 | PI pc=47 kod=12 PanelNo=2 Out=0 Prod=10 cut=1600x250 | id-> 1164/panel3/t1/pc47/L0/1600x250 | => 1164/panel3/pc47/L0 (id)
+  tb 1132 5.5,360 418x333 | PI pc=31 kod=39 PanelNo=2 Out=0 Prod=11 cut=418x333 | id-> 1132/panel3/t1/pc31/L0/418x333 | => 1132/panel3/pc31/L0 (id)
+  tb 1158 1718,362.75 106x300 | PI pc=19 kod=27 PanelNo=2 Out=0 Prod=12 cut=300x106 | id-> 1158/panel3/t1/pc19/L0/300x106 | => 1158/panel3/pc19/L0 (id)
+  tb 1150 1353.5,362.75 360x90 | PI pc=34 kod=42 PanelNo=2 Out=0 Prod=13 cut=90x360 | id-> 1150/panel3/t1/pc34/L0/90x360 | => 1150/panel3/pc34/L0 (id)
+  tb 1152 1353.5,457.25 360x90 | PI pc=17 kod=25 PanelNo=2 Out=0 Prod=14 cut=90x360 | id-> 1152/panel3/t1/pc17/L0/90x360 | => 1152/panel3/pc17/L0 (id)
+  tb 1154 1353.5,551.75 360x90 | PI pc=35 kod=43 PanelNo=2 Out=0 Prod=15 cut=90x360 | id-> 1154/panel3/t1/pc35/L0/90x360 | => 1154/panel3/pc35/L0 (id)
+  tb 1144 937,362.75 412x150 | PI pc=15 kod=23 PanelNo=2 Out=0 Prod=16 cut=150x412 | id-> 1144/panel3/t1/pc15/L0/150x412 | => 1144/panel3/pc15/L0 (id)
+  tb 1146 937,517.25 412x150 | PI pc=33 kod=41 PanelNo=2 Out=0 Prod=17 cut=150x412 | id-> 1146/panel3/t1/pc33/L0/150x412 | => 1146/panel3/pc33/L0 (id)
+  tb 1140 682.5,362.75 250x292 | PI pc=50 kod=15 PanelNo=2 Out=0 Prod=18 cut=292x250 | id-> 1140/panel3/t1/pc50/L0/292x250 | => 1140/panel3/pc50/L0 (id)
+  tb 1136 428,362.75 250x292 | PI pc=49 kod=14 PanelNo=2 Out=0 Prod=19 cut=292x250 | id-> 1136/panel3/t1/pc49/L0/292x250 | => 1136/panel3/pc49/L0 (id)
+  tb 1122 5.5,5.5 1633x350 | PI pc=2 kod=3 PanelNo=2 Out=0 Prod=20 cut=1633x350 | id-> 1122/panel3/t1/pc2/L0/1633x350 | => 1122/panel3/pc2/L0 (id)
+  tb 1126 1643,8.25 136x300 | PI pc=24 kod=33 PanelNo=2 Out=0 Prod=21 cut=300x136 | id-> 1126/panel3/t1/pc24/L0/300x136 | => 1126/panel3/pc24/L0 (id)
+09:45:40.824  KDT o'lcham yozuvi: OpBoardDraw.DrawRectSize
+09:45:40.849  Tekstura: 1343 Sarvar test.xml list panel3 (1830x2750) — vertikal (listning uzun tomoni)
+09:45:46.567  Qoldiq cheki (omborga): 1343 Sarvar test.xml panel3 №7 1830x1084 -> MXKDT:41c22bbfd23247aba1e81ddd7c5c7347 (MXKDT)
+09:45:46.596  Chek № 2 (qoldiq cheki) -> C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\qoldiq_chek\chek_2_094546591.png
+09:46:04.011  MebeliX qo'shimcha 0.2.7 yuklandi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\plugin_mebelix\Mebelix.KdtQoshimcha.dll
+09:46:04.014  sawconfig.db LastImportFileName: 1 ta moslik; zaxira ish fayli: yo'q. Xaritada list ko'ringach fayl listdan olinadi.
+09:46:04.020  Rele: COM250: Порт 'COM250' не существует.
+09:46:05.584  "Ширина обработки" maydoni topildi (balka ostidagi eni shu yerdan)
+09:46:05.585  "Total sawing length" maydoni topildi (arra metraji shu yerdan)
+09:46:05.587  btnScoringSaw: System.Windows.Forms.Panel; bool xossalar: AutoSize=False TabStop=False AutoScroll=False ; BackColor=Color [IndianRed]
+09:46:05.592  Bosim kartasi: KDT tugmasi btnScoringSaw 86x86; konteynerlar: pnlAutoButtons Panel 474x298 <- OperationForm Form 1910x760
+09:46:05.597  Bosim kartasi joyi: 8,194 454x98 (konteyner pnlAutoButtons Panel 474x298, tugmalar paneli)
+09:46:05.597  Bosim kartasi konteyneri: pnlAutoButtons Panel
+09:46:05.600  KDT asboblar paneliga MebeliX tugmasi qo'shildi (ToolStrip1)
+09:46:05.604  Xarita maydonlari: chizuvchi=hQ3wZ, graphic=tQ8vLm2Xa, opb=kP8xQ : SStruct, rang=cK2mXs4Vb, hodisa=GetTargetBoardShowCode
+09:46:05.604  Xarita paneli ulandi: SinovRasm (pnlCutPanel1)
+09:46:05.605  Xarita maydonlari: chizuvchi=hQ3wZ, graphic=tQ8vLm2Xa, opb=kP8xQ : SStruct, rang=cK2mXs4Vb, hodisa=GetTargetBoardShowCode
+09:46:05.605  Xarita paneli ulandi: SinovRasm (pnlCutPanel0)
+09:46:05.613  Ish fayli (xaritadagi listdan): C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar test.xml
+09:46:05.622  Bog'lash diagnostikasi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar test.xml [listdan], KDT listi 2750x1830 noSameId=1, 15 detal -> XML panel1; id bo'yicha mos 15, kod+o'lcham 0, topilmadi 0
+  tb 1036 5.5,2444.5 106x300 | PI pc=18 kod=26 PanelNo=0 Out=0 Prod=1 cut=106x300 | id-> 1036/panel1/t1/pc18/L18/106x300 | => 1036/panel1/pc18/L18/nostd (id)
+  tb 1038 116,2444.5 360x300 tex | PI pc=20 kod=28 PanelNo=0 Out=0 Prod=2 cut=360x300 | id-> 1038/panel1/t1/pc20/L0/360x300 | => 1038/panel1/pc20/L0/tex (id)
+  tb 1040 480.5,2444.5 360x300 tex | PI pc=20 kod=28 PanelNo=0 Out=0 Prod=3 cut=360x300 | id-> 1040/panel1/t1/pc20/L0/360x300 | => 1040/panel1/pc20/L0/tex (id)
+  tb 1042 845,2444.5 360x300 | PI pc=38 kod=46 PanelNo=0 Out=0 Prod=4 cut=360x300 | id-> 1042/panel1/t1/pc38/L0/360x300 | => 1042/panel1/pc38/L0 (id)
+  tb 1044 1209.5,2444.5 360x300 | PI pc=38 kod=46 PanelNo=0 Out=0 Prod=5 cut=360x300 | id-> 1044/panel1/t1/pc38/L0/360x300 | => 1044/panel1/pc38/L0 (id)
+  tb 1048 1574,2447.25 250x292 | PI pc=45 kod=10 PanelNo=0 Out=0 Prod=6 cut=292x250 | id-> 1048/panel1/t1/pc45/L0/292x250 | => 1048/panel1/pc45/L0 (id)
+  tb 1018 5.5,1990 418x450 | PI pc=11 kod=19 PanelNo=0 Out=0 Prod=7 cut=418x450 | id-> 1018/panel1/t1/pc11/L0/418x450 | => 1018/panel1/pc11/L0 (id)
+  tb 1020 428,1990 418x450 | PI pc=29 kod=37 PanelNo=0 Out=0 Prod=8 cut=418x450 | id-> 1020/panel1/t1/pc29/L0/418x450 | => 1020/panel1/pc29/L0 (id)
+  tb 1022 850.5,1990 350x450 | PI pc=9 kod=17 PanelNo=0 Out=0 Prod=9 cut=350x450 | id-> 1022/panel1/t1/pc9/L0/350x450 | => 1022/panel1/pc9/L0 (id)
+  tb 1030 1516.5,1992.75 307x418 | PI pc=8 kod=16 PanelNo=0 Out=0 Prod=10 cut=418x307 | id-> 1030/panel1/t1/pc8/L0/418x307 | => 1030/panel1/pc8/L0 (id)
+  tb 1026 1205,1992.75 307x418 | PI pc=26 kod=34 PanelNo=0 Out=0 Prod=11 cut=418x307 | id-> 1026/panel1/t1/pc26/L0/418x307 | => 1026/panel1/pc26/L0 (id)
+  tb 1004 5.5,5.5 780x1980 | PI pc=44 kod=9 PanelNo=0 Out=0 Prod=12 cut=780x1980 | id-> 1004/panel1/t1/pc44/L0/780x1980 | => 1004/panel1/pc44/L0 (id)
+  tb 1006 790,5.5 780x1980 | PI pc=44 kod=9 PanelNo=0 Out=0 Prod=13 cut=780x1980 | id-> 1006/panel1/t1/pc44/L0/780x1980 | => 1006/panel1/pc44/L0 (id)
+  tb 1010 1574.5,8.25 250x1600 | PI pc=46 kod=11 PanelNo=0 Out=0 Prod=14 cut=1600x250 | id-> 1010/panel1/t1/pc46/L0/1600x250 | => 1010/panel1/pc46/L0 (id)
+  tb 1012 1574.5,1612.75 250x292 | PI pc=45 kod=10 PanelNo=0 Out=0 Prod=15 cut=292x250 | id-> 1012/panel1/t1/pc45/L0/292x250 | => 1012/panel1/pc45/L0 (id)
+09:46:05.623  DIQQAT: 1343 Sarvar test.xml panel1 «ombordan» (mebelix_qoldiq_list) deb belgilangan, lekin 2750x1830 (sozlama) — butun list o'lchami; list KDT rangida qoladi (sozlama StandartListlar / shu ishdagi oddiy listlar)
+09:46:05.624  Kesilayotgan detallar: SStruct.GetCurrentCutIdHashtableMultiple(indeks)
+09:46:05.654  Tekstura: 1343 Sarvar test.xml list panel1 (1830x2750) — vertikal (teksturali detallar 6:4)
+09:46:05.677  Bog'lash diagnostikasi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar test.xml [listdan], KDT listi 2750x1830 noSameId=3, 21 detal -> XML panel3; id bo'yicha mos 21, kod+o'lcham 0, topilmadi 0
+  tb 1204 0,1666 1830x1084 qoldiq | PI pc=O1 kod=O1 PanelNo=2 Out=0 Prod=1 cut=1084x1830 | id-> 1204/panel3/t3/pcO1/L0/1084x1830 | => 1204/panel3/pcO1/L0 (id)
+  tb 1202 5.5,1601.5 1665x60 | PI pc=5 kod=6 PanelNo=2 Out=0 Prod=2 cut=1665x60 | id-> 1202/panel3/t1/pc5/L0/1665x60 | => 1202/panel3/pc5/L0 (id)
+  tb 1182 5.5,1461 300x136 | PI pc=42 kod=50 PanelNo=2 Out=0 Prod=3 cut=300x136 | id-> 1182/panel3/t1/pc42/L0/300x136 | => 1182/panel3/pc42/L0 (id)
+  tb 1184 310,1461 300x136 | PI pc=43 kod=51 PanelNo=2 Out=0 Prod=4 cut=300x136 | id-> 1184/panel3/t1/pc43/L0/300x136 | => 1184/panel3/pc43/L0 (id)
+  tb 1196 1223.5,1463.75 418x60 | PI pc=32 kod=40 PanelNo=2 Out=0 Prod=5 cut=60x418 | id-> 1196/panel3/t1/pc32/L0/60x418 | => 1196/panel3/pc32/L0 (id)
+  tb 1192 919,1463.75 300x106 | PI pc=37 kod=45 PanelNo=2 Out=0 Prod=6 cut=106x300 | id-> 1192/panel3/t1/pc37/L0/106x300 | => 1192/panel3/pc37/L0/nostd (id)
+  tb 1188 614.5,1463.75 300x106 | PI pc=36 kod=44 PanelNo=2 Out=0 Prod=7 cut=106x300 | id-> 1188/panel3/t1/pc36/L0/106x300 | => 1188/panel3/pc36/L0/nostd (id)
+  tb 1176 5.5,1206.5 1600x250 | PI pc=48 kod=13 PanelNo=2 Out=0 Prod=8 cut=1600x250 | id-> 1176/panel3/t1/pc48/L0/1600x250 | => 1176/panel3/pc48/L0 (id)
+  tb 1170 5.5,952 1600x250 | PI pc=48 kod=13 PanelNo=2 Out=0 Prod=9 cut=1600x250 | id-> 1170/panel3/t1/pc48/L0/1600x250 | => 1170/panel3/pc48/L0 (id)
+  tb 1164 5.5,697.5 1600x250 | PI pc=47 kod=12 PanelNo=2 Out=0 Prod=10 cut=1600x250 | id-> 1164/panel3/t1/pc47/L0/1600x250 | => 1164/panel3/pc47/L0 (id)
+  tb 1132 5.5,360 418x333 | PI pc=31 kod=39 PanelNo=2 Out=0 Prod=11 cut=418x333 | id-> 1132/panel3/t1/pc31/L0/418x333 | => 1132/panel3/pc31/L0 (id)
+  tb 1158 1718,362.75 106x300 | PI pc=19 kod=27 PanelNo=2 Out=0 Prod=12 cut=300x106 | id-> 1158/panel3/t1/pc19/L0/300x106 | => 1158/panel3/pc19/L0 (id)
+  tb 1150 1353.5,362.75 360x90 | PI pc=34 kod=42 PanelNo=2 Out=0 Prod=13 cut=90x360 | id-> 1150/panel3/t1/pc34/L0/90x360 | => 1150/panel3/pc34/L0 (id)
+  tb 1152 1353.5,457.25 360x90 | PI pc=17 kod=25 PanelNo=2 Out=0 Prod=14 cut=90x360 | id-> 1152/panel3/t1/pc17/L0/90x360 | => 1152/panel3/pc17/L0 (id)
+  tb 1154 1353.5,551.75 360x90 | PI pc=35 kod=43 PanelNo=2 Out=0 Prod=15 cut=90x360 | id-> 1154/panel3/t1/pc35/L0/90x360 | => 1154/panel3/pc35/L0 (id)
+  tb 1144 937,362.75 412x150 | PI pc=15 kod=23 PanelNo=2 Out=0 Prod=16 cut=150x412 | id-> 1144/panel3/t1/pc15/L0/150x412 | => 1144/panel3/pc15/L0 (id)
+  tb 1146 937,517.25 412x150 | PI pc=33 kod=41 PanelNo=2 Out=0 Prod=17 cut=150x412 | id-> 1146/panel3/t1/pc33/L0/150x412 | => 1146/panel3/pc33/L0 (id)
+  tb 1140 682.5,362.75 250x292 | PI pc=50 kod=15 PanelNo=2 Out=0 Prod=18 cut=292x250 | id-> 1140/panel3/t1/pc50/L0/292x250 | => 1140/panel3/pc50/L0 (id)
+  tb 1136 428,362.75 250x292 | PI pc=49 kod=14 PanelNo=2 Out=0 Prod=19 cut=292x250 | id-> 1136/panel3/t1/pc49/L0/292x250 | => 1136/panel3/pc49/L0 (id)
+  tb 1122 5.5,5.5 1633x350 | PI pc=2 kod=3 PanelNo=2 Out=0 Prod=20 cut=1633x350 | id-> 1122/panel3/t1/pc2/L0/1633x350 | => 1122/panel3/pc2/L0 (id)
+  tb 1126 1643,8.25 136x300 | PI pc=24 kod=33 PanelNo=2 Out=0 Prod=21 cut=300x136 | id-> 1126/panel3/t1/pc24/L0/300x136 | => 1126/panel3/pc24/L0 (id)
+09:46:05.684  KDT o'lcham yozuvi: OpBoardDraw.DrawRectSize
+09:46:05.708  Tekstura: 1343 Sarvar test.xml list panel3 (1830x2750) — vertikal (listning uzun tomoni)
+09:46:11.416  Qoldiq cheki (omborga): 1343 Sarvar test.xml panel3 №7 1830x1084 -> ATX-B-2026-999-3 (ATX)
+09:46:11.439  Chek № 4 (qoldiq cheki) -> C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\qoldiq_chek\chek_4_094611430.png
+10:06:53.021  MebeliX qo'shimcha 0.2.7 yuklandi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\plugin_mebelix\Mebelix.KdtQoshimcha.dll
+10:06:53.024  sawconfig.db LastImportFileName: 1 ta moslik; zaxira ish fayli: yo'q. Xaritada list ko'ringach fayl listdan olinadi.
+10:06:53.028  Rele: COM250: Порт 'COM250' не существует.
+10:06:54.594  "Ширина обработки" maydoni topildi (balka ostidagi eni shu yerdan)
+10:06:54.595  "Total sawing length" maydoni topildi (arra metraji shu yerdan)
+10:06:54.597  btnScoringSaw: System.Windows.Forms.Panel; bool xossalar: AutoSize=False TabStop=False AutoScroll=False ; BackColor=Color [IndianRed]
+10:06:54.602  Bosim kartasi: KDT tugmasi btnScoringSaw 86x86; konteynerlar: pnlAutoButtons Panel 474x298 <- OperationForm Form 1910x760
+10:06:54.606  Bosim kartasi joyi: 8,194 454x98 (konteyner pnlAutoButtons Panel 474x298, tugmalar paneli)
+10:06:54.607  Bosim kartasi konteyneri: pnlAutoButtons Panel
+10:06:54.609  KDT asboblar paneliga MebeliX tugmasi qo'shildi (ToolStrip1)
+10:06:54.614  Xarita maydonlari: chizuvchi=hQ3wZ, graphic=tQ8vLm2Xa, opb=kP8xQ : SStruct, rang=cK2mXs4Vb, hodisa=GetTargetBoardShowCode
+10:06:54.614  Xarita paneli ulandi: SinovRasm (pnlCutPanel1)
+10:06:54.615  Xarita maydonlari: chizuvchi=hQ3wZ, graphic=tQ8vLm2Xa, opb=kP8xQ : SStruct, rang=cK2mXs4Vb, hodisa=GetTargetBoardShowCode
+10:06:54.615  Xarita paneli ulandi: SinovRasm (pnlCutPanel0)
+10:06:54.623  Ish fayli (xaritadagi listdan): C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar test.xml
+10:06:54.632  Bog'lash diagnostikasi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar test.xml [listdan], KDT listi 2750x1830 noSameId=1, 15 detal -> XML panel1; id bo'yicha mos 15, kod+o'lcham 0, topilmadi 0
+  tb 1036 5.5,2444.5 106x300 | PI pc=18 kod=26 PanelNo=0 Out=0 Prod=1 cut=106x300 | id-> 1036/panel1/t1/pc18/L18/106x300 | => 1036/panel1/pc18/L18/nostd (id)
+  tb 1038 116,2444.5 360x300 tex | PI pc=20 kod=28 PanelNo=0 Out=0 Prod=2 cut=360x300 | id-> 1038/panel1/t1/pc20/L0/360x300 | => 1038/panel1/pc20/L0/tex (id)
+  tb 1040 480.5,2444.5 360x300 tex | PI pc=20 kod=28 PanelNo=0 Out=0 Prod=3 cut=360x300 | id-> 1040/panel1/t1/pc20/L0/360x300 | => 1040/panel1/pc20/L0/tex (id)
+  tb 1042 845,2444.5 360x300 | PI pc=38 kod=46 PanelNo=0 Out=0 Prod=4 cut=360x300 | id-> 1042/panel1/t1/pc38/L0/360x300 | => 1042/panel1/pc38/L0 (id)
+  tb 1044 1209.5,2444.5 360x300 | PI pc=38 kod=46 PanelNo=0 Out=0 Prod=5 cut=360x300 | id-> 1044/panel1/t1/pc38/L0/360x300 | => 1044/panel1/pc38/L0 (id)
+  tb 1048 1574,2447.25 250x292 | PI pc=45 kod=10 PanelNo=0 Out=0 Prod=6 cut=292x250 | id-> 1048/panel1/t1/pc45/L0/292x250 | => 1048/panel1/pc45/L0 (id)
+  tb 1018 5.5,1990 418x450 | PI pc=11 kod=19 PanelNo=0 Out=0 Prod=7 cut=418x450 | id-> 1018/panel1/t1/pc11/L0/418x450 | => 1018/panel1/pc11/L0 (id)
+  tb 1020 428,1990 418x450 | PI pc=29 kod=37 PanelNo=0 Out=0 Prod=8 cut=418x450 | id-> 1020/panel1/t1/pc29/L0/418x450 | => 1020/panel1/pc29/L0 (id)
+  tb 1022 850.5,1990 350x450 | PI pc=9 kod=17 PanelNo=0 Out=0 Prod=9 cut=350x450 | id-> 1022/panel1/t1/pc9/L0/350x450 | => 1022/panel1/pc9/L0 (id)
+  tb 1030 1516.5,1992.75 307x418 | PI pc=8 kod=16 PanelNo=0 Out=0 Prod=10 cut=418x307 | id-> 1030/panel1/t1/pc8/L0/418x307 | => 1030/panel1/pc8/L0 (id)
+  tb 1026 1205,1992.75 307x418 | PI pc=26 kod=34 PanelNo=0 Out=0 Prod=11 cut=418x307 | id-> 1026/panel1/t1/pc26/L0/418x307 | => 1026/panel1/pc26/L0 (id)
+  tb 1004 5.5,5.5 780x1980 | PI pc=44 kod=9 PanelNo=0 Out=0 Prod=12 cut=780x1980 | id-> 1004/panel1/t1/pc44/L0/780x1980 | => 1004/panel1/pc44/L0 (id)
+  tb 1006 790,5.5 780x1980 | PI pc=44 kod=9 PanelNo=0 Out=0 Prod=13 cut=780x1980 | id-> 1006/panel1/t1/pc44/L0/780x1980 | => 1006/panel1/pc44/L0 (id)
+  tb 1010 1574.5,8.25 250x1600 | PI pc=46 kod=11 PanelNo=0 Out=0 Prod=14 cut=1600x250 | id-> 1010/panel1/t1/pc46/L0/1600x250 | => 1010/panel1/pc46/L0 (id)
+  tb 1012 1574.5,1612.75 250x292 | PI pc=45 kod=10 PanelNo=0 Out=0 Prod=15 cut=292x250 | id-> 1012/panel1/t1/pc45/L0/292x250 | => 1012/panel1/pc45/L0 (id)
+10:06:54.634  DIQQAT: 1343 Sarvar test.xml panel1 «ombordan» (mebelix_qoldiq_list) deb belgilangan, lekin 2750x1830 (sozlama) — butun list o'lchami; list KDT rangida qoladi (sozlama StandartListlar / shu ishdagi oddiy listlar)
+10:06:54.635  Kesilayotgan detallar: SStruct.GetCurrentCutIdHashtableMultiple(indeks)
+10:06:54.660  Tekstura: 1343 Sarvar test.xml list panel1 (1830x2750) — vertikal (teksturali detallar 6:4)
+10:06:54.679  Bog'lash diagnostikasi: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\ish\1343 Sarvar test.xml [listdan], KDT listi 2750x1830 noSameId=3, 21 detal -> XML panel3; id bo'yicha mos 21, kod+o'lcham 0, topilmadi 0
+  tb 1204 0,1666 1830x1084 qoldiq | PI pc=O1 kod=O1 PanelNo=2 Out=0 Prod=1 cut=1084x1830 | id-> 1204/panel3/t3/pcO1/L0/1084x1830 | => 1204/panel3/pcO1/L0 (id)
+  tb 1202 5.5,1601.5 1665x60 | PI pc=5 kod=6 PanelNo=2 Out=0 Prod=2 cut=1665x60 | id-> 1202/panel3/t1/pc5/L0/1665x60 | => 1202/panel3/pc5/L0 (id)
+  tb 1182 5.5,1461 300x136 | PI pc=42 kod=50 PanelNo=2 Out=0 Prod=3 cut=300x136 | id-> 1182/panel3/t1/pc42/L0/300x136 | => 1182/panel3/pc42/L0 (id)
+  tb 1184 310,1461 300x136 | PI pc=43 kod=51 PanelNo=2 Out=0 Prod=4 cut=300x136 | id-> 1184/panel3/t1/pc43/L0/300x136 | => 1184/panel3/pc43/L0 (id)
+  tb 1196 1223.5,1463.75 418x60 | PI pc=32 kod=40 PanelNo=2 Out=0 Prod=5 cut=60x418 | id-> 1196/panel3/t1/pc32/L0/60x418 | => 1196/panel3/pc32/L0 (id)
+  tb 1192 919,1463.75 300x106 | PI pc=37 kod=45 PanelNo=2 Out=0 Prod=6 cut=106x300 | id-> 1192/panel3/t1/pc37/L0/106x300 | => 1192/panel3/pc37/L0/nostd (id)
+  tb 1188 614.5,1463.75 300x106 | PI pc=36 kod=44 PanelNo=2 Out=0 Prod=7 cut=106x300 | id-> 1188/panel3/t1/pc36/L0/106x300 | => 1188/panel3/pc36/L0/nostd (id)
+  tb 1176 5.5,1206.5 1600x250 | PI pc=48 kod=13 PanelNo=2 Out=0 Prod=8 cut=1600x250 | id-> 1176/panel3/t1/pc48/L0/1600x250 | => 1176/panel3/pc48/L0 (id)
+  tb 1170 5.5,952 1600x250 | PI pc=48 kod=13 PanelNo=2 Out=0 Prod=9 cut=1600x250 | id-> 1170/panel3/t1/pc48/L0/1600x250 | => 1170/panel3/pc48/L0 (id)
+  tb 1164 5.5,697.5 1600x250 | PI pc=47 kod=12 PanelNo=2 Out=0 Prod=10 cut=1600x250 | id-> 1164/panel3/t1/pc47/L0/1600x250 | => 1164/panel3/pc47/L0 (id)
+  tb 1132 5.5,360 418x333 | PI pc=31 kod=39 PanelNo=2 Out=0 Prod=11 cut=418x333 | id-> 1132/panel3/t1/pc31/L0/418x333 | => 1132/panel3/pc31/L0 (id)
+  tb 1158 1718,362.75 106x300 | PI pc=19 kod=27 PanelNo=2 Out=0 Prod=12 cut=300x106 | id-> 1158/panel3/t1/pc19/L0/300x106 | => 1158/panel3/pc19/L0 (id)
+  tb 1150 1353.5,362.75 360x90 | PI pc=34 kod=42 PanelNo=2 Out=0 Prod=13 cut=90x360 | id-> 1150/panel3/t1/pc34/L0/90x360 | => 1150/panel3/pc34/L0 (id)
+  tb 1152 1353.5,457.25 360x90 | PI pc=17 kod=25 PanelNo=2 Out=0 Prod=14 cut=90x360 | id-> 1152/panel3/t1/pc17/L0/90x360 | => 1152/panel3/pc17/L0 (id)
+  tb 1154 1353.5,551.75 360x90 | PI pc=35 kod=43 PanelNo=2 Out=0 Prod=15 cut=90x360 | id-> 1154/panel3/t1/pc35/L0/90x360 | => 1154/panel3/pc35/L0 (id)
+  tb 1144 937,362.75 412x150 | PI pc=15 kod=23 PanelNo=2 Out=0 Prod=16 cut=150x412 | id-> 1144/panel3/t1/pc15/L0/150x412 | => 1144/panel3/pc15/L0 (id)
+  tb 1146 937,517.25 412x150 | PI pc=33 kod=41 PanelNo=2 Out=0 Prod=17 cut=150x412 | id-> 1146/panel3/t1/pc33/L0/150x412 | => 1146/panel3/pc33/L0 (id)
+  tb 1140 682.5,362.75 250x292 | PI pc=50 kod=15 PanelNo=2 Out=0 Prod=18 cut=292x250 | id-> 1140/panel3/t1/pc50/L0/292x250 | => 1140/panel3/pc50/L0 (id)
+  tb 1136 428,362.75 250x292 | PI pc=49 kod=14 PanelNo=2 Out=0 Prod=19 cut=292x250 | id-> 1136/panel3/t1/pc49/L0/292x250 | => 1136/panel3/pc49/L0 (id)
+  tb 1122 5.5,5.5 1633x350 | PI pc=2 kod=3 PanelNo=2 Out=0 Prod=20 cut=1633x350 | id-> 1122/panel3/t1/pc2/L0/1633x350 | => 1122/panel3/pc2/L0 (id)
+  tb 1126 1643,8.25 136x300 | PI pc=24 kod=33 PanelNo=2 Out=0 Prod=21 cut=300x136 | id-> 1126/panel3/t1/pc24/L0/300x136 | => 1126/panel3/pc24/L0 (id)
+10:06:54.686  KDT o'lcham yozuvi: OpBoardDraw.DrawRectSize
+10:06:54.713  Tekstura: 1343 Sarvar test.xml list panel3 (1830x2750) — vertikal (listning uzun tomoni)
+10:07:00.396  Qoldiq cheki (omborga): 1343 Sarvar test.xml panel3 №7 1830x1084 -> MXKDT:d2fd9bd0af564a42b2b1b58913c51afd (MXKDT)
+10:07:00.415  Chek № 6 (qoldiq cheki) -> C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\qatlam_stend\qoldiq_chek\chek_6_100700411.png

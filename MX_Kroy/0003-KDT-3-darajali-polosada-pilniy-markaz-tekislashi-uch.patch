@@ -1,0 +1,544 @@
+From 9a0db9474119b9bd37fc1dec084d3d228e5a2292 Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 16 Dec 2026 16:49:52 +0500
+Subject: [PATCH] KDT: 3+ darajali polosada pilniy markaz tekislashi uchun joy
+ (detal kalta chiqmasin)
+
+KDT pilniy markazi ichida yana kesiladigan (3-4-darajali) polosani avval
+(torsovka + propil) / 2 ga tekislaydi. MX bunday polosani to'liq to'ldirardi va
+oxirgi detal 2-3 mm kalta chiqardi (1308 Diyor: 568 -> 565.35; 7 zakaz).
+
+- CSCutParams.deep_trim (standart yoqiq): optimizator chuqur konteynerda
+  bo'laklarni tekislashdan keyin boshlaydi; boshqa qidiruv yo'llari _deep_ok
+  bilan tekshiriladi. CS parametrlarida katakcha.
+- KDT XML yozuvchi: trim polosadagi bor joydan oshmaydi; shart buzilsa
+  KdtSigmaydi (fayl chiqmaydi).
+- validate.deep_violations + korpus compare.py hisobi; test_cs_deep_trim.py.
+
+Korpus: kalta polosa 253 -> 0, listlar 1186 -> 1193, tekshiruv xatosi 0.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ backend/app/models.py                       |  4 ++
+ backend/app/services/optimizer.py           | 60 ++++++++++++++++++---
+ backend/app/services/ppfmt/saw_kdt_xml.py   | 27 +++++++++-
+ backend/app/services/validate.py            | 22 ++++++++
+ backend/tests/test_cs_deep_trim.py          | 56 +++++++++++++++++++
+ backend/tests/test_cs_remnant_prefix.py     |  3 +-
+ backend/tests/test_cs_stock_min_material.py |  2 +-
+ backend/tests/test_cs_tail_column.py        |  2 +-
+ backend/tests/test_editor_place_free.py     |  4 +-
+ backend/tests/test_rules_v2.py              |  2 +-
+ docs/suhbat/01_KONTEKST.md                  | 13 +++++
+ frontend/scripts/i18n_src.py                |  2 +
+ frontend/src/api/types.ts                   |  2 +-
+ frontend/src/features/cs/CsParams.tsx       |  2 +
+ frontend/src/i18n/ru.json                   |  2 +
+ frontend/src/i18n/uz-Cyrl.json              |  2 +
+ frontend/src/i18n/uz.json                   |  2 +
+ tools/bench/compare.py                      |  9 +++-
+ 18 files changed, 199 insertions(+), 17 deletions(-)
+ create mode 100644 backend/tests/test_cs_deep_trim.py
+
+diff --git a/backend/app/models.py b/backend/app/models.py
+index bd8c16f..579498a 100644
+--- a/backend/app/models.py
++++ b/backend/app/models.py
+@@ -336,6 +336,10 @@ class CSCutParams(Base):
+     max_strip_width: float = Field(0, ge=0, le=20000)
+     max_strip_length: float = Field(10000, ge=0, le=100000)
+     min_trim_cut: float = Field(5, ge=0, le=500)         # Минимальная обрезка
++    # «Торцовка на 3-м уровне и глубже» (2026-12-16, KDT stanogi): pilniy markaz 3–4-darajali (ichida yana kesiladigan)
++    # polosani avval (torsovka + propil) / 2 ga tekislaydi. Polosa oxirigacha to'liq to'ldirilsa oxirgi detal shuncha
++    # kalta chiqadi (1308 Diyor: 568 → 565.35). Yoqiq bo'lsa chuqur polosada shuncha (va kamida min. obrezka) joy qoladi.
++    deep_trim: bool = True
+     merge_parts: bool = False
+     save_drawings: bool = False                          # Сохранение чертежа карт кроя (GibLab standarti — o'chiq)
+     machining_allowance: float = Field(0, ge=0, le=500)  # Припуск на обработку заготовки
+diff --git a/backend/app/services/optimizer.py b/backend/app/services/optimizer.py
+index baeda2c..304dab3 100644
+--- a/backend/app/services/optimizer.py
++++ b/backend/app/services/optimizer.py
+@@ -184,16 +184,54 @@ class _Cfg:
+     cheap: Optional["_Cfg"] = None
+     rng: Optional[random.Random] = None    # tasodifiy qayta urinishlar: nomzodlar tartibiga shovqin
+     noise: float = 0.0                     # shovqin (o'rin bo'yicha standart og'ish)
++    deep: float = 0.0                      # chuqur (3+ darajali) polosa boshidagi tekislash (`deep_trim`)
++    deep_from: int = 2                     # shu darajadagi konteynerdan boshlab (polosa hovuzida daraxt 1 daraja siljigan)
+ 
+     def fast(self) -> "_Cfg":
+         """Pilot uchun tezkor (ochko'z) konfiguratsiya."""
+         if self.cheap is None:
+             self.cheap = _Cfg(kerf=self.kerf, min_trim=self.min_trim, max_level=self.max_level, mode="eff",
+                               look=(1,), rollout=0, composite=False, min_strip_w=self.min_strip_w,
+-                              max_strip_w=self.max_strip_w, max_types=self.max_types, budget=self.budget)
++                              max_strip_w=self.max_strip_w, max_types=self.max_types, budget=self.budget,
++                              deep=self.deep, deep_from=self.deep_from)
+         return self.cheap
+ 
+ 
++def deep_trim(p: CSCutParams) -> float:
++    """KDT pilniy markazi 3+ darajali polosa boshida tekislaydigan qism: 1-daraja siljishining yarmi
++    ((torsovka + propil) / 2; real fayllarda 2.5 / 2.65 / 2.75). `deep_trim` o'chiq bo'lsa — 0."""
++    if not getattr(p, "deep_trim", False):
++        return 0.0
++    t = max(p.trim_length, p.trim_width)
++    if t <= 0:
++        return 0.0
++    return (t + (0 if p.trim_includes_kerf else p.kerf)) / 2
++
++
++def _deep_ok(root: "_N", r: float) -> bool:
++    """Har 3+ darajali polosada (ildiz — 0, polosalar — 1, ularning bo'laklari — 2) stanok sharti
++    trim + Σ bo'laklar + propillar <= uzunlik bajariladimi: bo'laklardan tashqaridagi joy >= r. Guruh (blok) tugunlari —
++    bitta detal, tekshirilmaydi."""
++    if r <= 0:
++        return True
++
++    def walk(n: "_N", d: int) -> bool:
++        if n.kind != "C":
++            return True
++        if d >= 2 and n.gk is None:
++            ax = n.axis
++            body = [c for c in n.children if c.kind != "W"]
++            if body:
++                st = n.x if ax == "x" else n.y
++                end = st + (n.l if ax == "x" else n.w)
++                first = min((c.x if ax == "x" else c.y) for c in body)
++                last = max(((c.x + c.l) if ax == "x" else (c.y + c.w)) for c in body)
++                if (first - st) + (end - last) < r - EPS:
++                    return False
++        return all(walk(c, d + 1) for c in n.children)
++    return walk(root, 0)
++
++
+ def _other(axis: str) -> str:
+     return "y" if axis == "x" else "x"
+ 
+@@ -215,6 +253,8 @@ def _strips_ok(root: "_N", p: CSCutParams, both_axes: bool) -> bool:
+     «Максимальная длина полосы» — polosa uzunligi (ko'ndalang o'lcham) chegaradan oshsa, ikkinchi yo'nalish ruxsat bo'lganda rad."""
+     if root.kind != "C":
+         return True
++    if not _deep_ok(root, deep_trim(p)):      # 3+ darajali polosada KDT tekislashi uchun joy (2026-12-16)
++        return False
+     ax = root.axis
+     if p.max_strip_length and both_axes:
+         cross = root.w if ax == "x" else root.l
+@@ -444,21 +484,26 @@ def _make_child(pool: _Pool, counts, used, cfg: _Cfg, x0, y0, pos, s, C, axis, l
+         return _N(cx, cy, cl, cw, level, "P", s=si, rot=r), cl * cw
+     if not allow_container or level > cfg.max_level:
+         return None, 0.0          # level > max_level: konteyner (ichki kesim) kerak, lekin burilishlar chegarasi yetmaydi
++    # 2-darajadan chuqur konteyner (KDT 3-qatlami): stanok uni avval `cfg.deep` ga tekislaydi — bo'laklar shundan keyin
++    # boshlanadi (oxirida qolgan joy avvalgidek 0 yoki ≥ min. obrezka)
++    st0 = cfg.deep if level >= cfg.deep_from else 0.0
+     if level >= cfg.max_level:
+         # oxirgi konteyner darajasi: ichidagi detallar (keyingi, eng oxirgi daraja) ko'ndalang bo'yicha aniq mos
+         # bo'lishi shart — ularni chiqindidan ajratish uchun yana bir burilish kerak bo'lmasin
+-        kids, area = _fill_exact(pool, counts, used, cfg, cx, cy, cl, cw, _other(axis), level + 1, far_c)
++        kids, area = _fill_exact(pool, counts, used, cfg, cx, cy, cl, cw, _other(axis), level + 1, far_c, st0)
+     else:
+-        kids, area = _fill(pool, counts, used, cfg, cx, cy, cl, cw, _other(axis), level + 1, 0.0, far_c, 0.0)
++        kids, area = _fill(pool, counts, used, cfg, cx, cy, cl, cw, _other(axis), level + 1, st0, far_c, 0.0)
+     if not kids or area <= 0:
+         return None, 0.0
+     return _N(cx, cy, cl, cw, level, "C", axis=_other(axis), children=kids), area
+ 
+ 
+-def _fill_exact(pool: _Pool, counts, used, cfg: _Cfg, x0, y0, L, W, axis, level, far_a: float = 0.0):
++def _fill_exact(pool: _Pool, counts, used, cfg: _Cfg, x0, y0, L, W, axis, level, far_a: float = 0.0,
++                start: float = 0.0):
+     """Eng oxirgi daraja: hududni `axis` bo'ylab faqat ko'ndalang o'lchami hududga AYNAN teng detallar bilan
+     to'ldirish (har biri bitta kesim bilan ajraladi). Ketma-ketlik — qolgan joyga sig'adigan eng kattasi
+-    (qolgan tilim minimal obrezka qoidasini buzmasin). Qaytaradi: (bolalar — oxirida chiqindi bilan, maydon)."""
++    (qolgan tilim minimal obrezka qoidasini buzmasin). `start` — boshidagi siljish (chuqur polosa tekislashi).
++    Qaytaradi: (bolalar — oxirida chiqindi bilan, maydon)."""
+     E, C = (L, W) if axis == "x" else (W, L)
+     lst = pool.cross[axis].get(_r3(C))
+     if not lst:
+@@ -467,7 +512,7 @@ def _fill_exact(pool: _Pool, counts, used, cfg: _Cfg, x0, y0, L, W, axis, level,
+     blocks = pool.has_blocks
+     kids: list[_N] = []
+     area = 0.0
+-    pos = 0.0
++    pos = start
+     while True:
+         R = E - pos
+         if R <= EPS:
+@@ -1095,7 +1140,7 @@ def _best_sheet(pool: _Pool, counts, zone: _Zone, p: CSCutParams, axes: list[str
+     target_all — hammasi sig'ishi kerak (topilishi bilan to'xtaydi)."""
+     best: Optional[_Sheet] = None
+     # max_level — oxirgi KONTEYNER darajasi (detallar undan bir daraja pastda, ya'ni ≤ max_rotations)
+-    base = dict(kerf=p.kerf, min_trim=p.min_trim_cut, max_level=max(1, p.max_rotations) - 1,
++    base = dict(kerf=p.kerf, min_trim=p.min_trim_cut, max_level=max(1, p.max_rotations) - 1, deep=deep_trim(p),
+                 min_strip_w=p.min_strip_width, max_strip_w=p.max_strip_width, max_types=p.max_part_types_per_map)
+     need = sum(counts)
+     # Qat'iy muddat: «hammasi sig'sin» (target_all) qidiruvi muddatdan biroz oshishi mumkin, lekin cheksiz emas;
+@@ -3162,6 +3207,7 @@ class _StripPool:
+         self.cap = zone.UW if axis == "y" else zone.UL
+         self.E = zone.UL if axis == "y" else zone.UW
+         self.base = dict(kerf=cut.kerf, min_trim=cut.min_trim_cut, max_level=max(1, cut.max_rotations) - 2,
++                         deep=deep_trim(cut), deep_from=1,
+                          min_strip_w=cut.min_strip_width, max_strip_w=cut.max_strip_width,
+                          max_types=cut.max_part_types_per_map)
+         self.lo = cut.min_strip_width or 0.0
+diff --git a/backend/app/services/ppfmt/saw_kdt_xml.py b/backend/app/services/ppfmt/saw_kdt_xml.py
+index 5390f7f..f616f44 100644
+--- a/backend/app/services/ppfmt/saw_kdt_xml.py
++++ b/backend/app/services/ppfmt/saw_kdt_xml.py
+@@ -97,6 +97,23 @@ class _Mx:
+         # nusxalarning bir qismi omborga, bir qismi mijozga — aniq emas, yozilmaydi
+ 
+ 
++class KdtSigmaydi(ValueError):
++    """Polosaga tekislash + bo'laklar + propillar sig'maydi — fayl stanokka chiqmasligi kerak."""
++
++
++def _sigadi(root: dict, kerf: float, pi: int) -> None:
++    """Har tugun uchun stanok sharti: trim + Σcut + kerf·(n−1) <= l. Buzilsa — eksport to'xtaydi (detal kalta chiqmasin)."""
++    stack = [root]
++    while stack:
++        n = stack.pop()
++        if n["ch"]:
++            kerak = n["trim"] + sum(k["cut"] for k in n["ch"]) + kerf * (len(n["ch"]) - 1)
++            if kerak > n["l"] + 0.01:
++                raise KdtSigmaydi(f"KDT XML: list {pi}, {n['layer']}-daraja polosa l={num(n['l'])} — kerak {num(kerak)} mm "
++                                  f"(tekislash {num(n['trim'])}); oxirgi bo'lak {num(kerak - n['l'])} mm kalta chiqardi")
++            stack.extend(n["ch"])
++
++
+ def xml_text(job: SawJob, v2: bool = False) -> str:
+     """KDT XML. v1 — 2021 yilgi onlayn namuna (ko'p qatorli, `print_code` siz). v2 — korxonada stanokda hozir ishlayotgan
+     fayllar (2026-10-26, `post/` — 10 buyurtma): bitta qator, atributlar alifbo tartibida, detal va qoldiqda `print_code`
+@@ -184,12 +201,20 @@ def xml_text(job: SawJob, v2: bool = False) -> str:
+                 c.update(l=node["w"], w=c["cut"], x=cx, y=cy, layer=layer + 1)
+                 # 2-qatlam: torsovka + propil; chuqurroq: v1 — bo'lak boshidagi haqiqiy siljish (namunalarda 2.5, bizda 0),
+                 # v2 — real fayllardagidek har konteynerda 1-daraja siljishining yarmi
+-                deep = P.off1 / 2 if v2 else c.get("lead", 0.0)
++                # v2 da ham tekislash polosada BOR joydan oshmaydi: stanok avval `trim` ni kesadi, keyin bo'laklarni —
++                # joy yetmasa oxirgi bo'lak shuncha kalta chiqardi (2026-12-16, 1308 Diyor: 568 → 565.35). 3-darajadan
++                # chuqur polosa cheti 2-darajada allaqachon toza kesilgan, joy bo'lmasa tekislash 0.
++                if v2 and c["ch"]:
++                    bor = c["l"] - sum(k["cut"] for k in c["ch"]) - kerf * (len(c["ch"]) - 1)
++                    deep = max(0.0, min(P.off1 / 2, round(bor, 2)))
++                else:
++                    deep = c.get("lead", 0.0)
+                 c["trim"] = (P.off2 if layer + 1 == 2 else deep) if c["ch"] else 0.0
+                 place(c)
+                 pos += c["cut"] + kerf
+ 
+         place(root)
++        _sigadi(root, kerf, pi)
+         stack = [root]
+         while stack:                                   # stek tartibi: har tugundan keyin uning oxirgi farzandi
+             n = stack.pop()
+diff --git a/backend/app/services/validate.py b/backend/app/services/validate.py
+index 8fc49eb..5c2e7a5 100644
+--- a/backend/app/services/validate.py
++++ b/backend/app/services/validate.py
+@@ -125,6 +125,28 @@ def _check_trim(n: dict, xend: float, yend: float, mt: float) -> list[tuple[str,
+     return errs
+ 
+ 
++def deep_violations(n: dict, r: float, d: int = 0) -> list[float]:
++    """3+ darajali polosalar (ildiz — 0, polosalar — 1, ularning bo'laklari — 2), bo'laklardan tashqari joyi `r` dan
++    kam: KDT pilniy markazi ularni avval r ga tekislaydi va oxirgi bo'lak shuncha kalta chiqadi. Qaytaradi: yetmagan mm."""
++    out: list[float] = []
++    if r <= 0 or n.get("k") != "C":
++        return out
++    if d >= 2 and n.get("g") is None:
++        ax = n["a"]
++        body = [c for c in n["c"] if c["k"] != "W"]
++        if body:
++            st = n["x"] if ax == "x" else n["y"]
++            end = st + (n["l"] if ax == "x" else n["w"])
++            first = min(c["x"] if ax == "x" else c["y"] for c in body)
++            last = max((c["x"] + c["l"]) if ax == "x" else (c["y"] + c["w"]) for c in body)
++            free = (first - st) + (end - last)
++            if free < r - TOL:
++                out.append(round(r - free, 2))
++    for c in n["c"]:
++        out += deep_violations(c, r, d + 1)
++    return out
++
++
+ def _group_boxes(n: dict, out: list) -> None:
+     """Guruh (blok) tugunlari: (x, y, l, w, guruh propili)."""
+     if n.get("k") == "C" and n.get("g") is not None:
+diff --git a/backend/tests/test_cs_deep_trim.py b/backend/tests/test_cs_deep_trim.py
+new file mode 100644
+index 0000000..563db43
+--- /dev/null
++++ b/backend/tests/test_cs_deep_trim.py
+@@ -0,0 +1,56 @@
++"""KDT pilniy markazi 3+ darajali polosani avval (torsovka + propil) / 2 ga tekislaydi (2026-12-16, «1308 Diyor»:
++polosa 1224.6 = 80 + 568 + 568 + 2 × 4.3 — to'liq to'ldirilgan, stanok 2.65 tekislab oxirgi detal 565.35 chiqdi).
++`deep_trim` yoqiq (standart) bo'lsa optimizator har chuqur polosada shuncha joy qoldiradi; o'chiq — avvalgi xulq."""
++import random
++
++from app.models import CSCutParams, CSMaterialParams, StockSheet
++from app.services import optimizer as mod
++from app.services.validate import deep_violations, validate
++
++
++def _cut(deep: bool) -> CSCutParams:
++    return CSCutParams(kerf=4.3, trim_length=1, trim_width=1, min_trim_cut=5, max_rotations=4, quality="fast",
++                       deep_trim=deep)
++
++
++def test_deep_trim_value():
++    assert abs(mod.deep_trim(_cut(True)) - 2.65) < 1e-9
++    assert mod.deep_trim(_cut(False)) == 0
++    assert CSCutParams().deep_trim is True
++
++
++def _items(seed: int):
++    rnd = random.Random(seed)
++    items = []
++    for i in range(rnd.randint(8, 25)):
++        l = rnd.choice([568, 390, 600, 80, 100, 1588, 544, 2068, 716, 398, 177, 802])
++        w = rnd.choice([568, 390, 300, 80, 450, 559, 2068])
++        items += [mod.Item(f"p{i}", i, l, w, True) for _ in range(rnd.randint(1, 4))]
++    return items
++
++
++def test_deep_strips_leave_room_for_machine_trim():
++    st = [StockSheet(id="s", length=2750, width=1830)]
++    r = mod.deep_trim(_cut(True))
++    bad_old = 0
++    for seed in range(8):
++        items = _items(seed)
++        new = mod.optimize(items, st, _cut(True), CSMaterialParams())
++        assert not validate(new, items, st, _cut(True))
++        assert not [x for m in new.maps if m.strips for x in deep_violations(m.strips[0], r)]
++        old = mod.optimize(items, st, _cut(False), CSMaterialParams())
++        bad_old += sum(len(deep_violations(m.strips[0], r)) for m in old.maps if m.strips)
++    assert bad_old > 0          # o'chiq rejimda muammo haqiqatan bor (test bo'sh o'tmasin)
++
++
++def test_deep_violations_detects_1308_strip():
++    # 2-darajadagi bo'lak (polosa ichida) 1224.6 — ichida 80 + 568 + 568 to'liq
++    kids, y = [], 0.0
++    for a in (80, 568, 568):
++        kids.append(dict(k="P", x=0, y=y, l=2100, w=a, c=[]))
++        y += a + 4.3
++    deep = dict(k="C", a="y", x=0, y=0, l=2100, w=1224.6, c=kids)
++    strip = dict(k="C", a="x", x=0, y=0, l=2750, w=1224.6, c=[deep])
++    root = dict(k="C", a="y", x=0, y=0, l=2750, w=1830, c=[strip])
++    assert deep_violations(root, 2.65) == [2.65]
++    assert deep_violations(root, 0) == []
+diff --git a/backend/tests/test_cs_remnant_prefix.py b/backend/tests/test_cs_remnant_prefix.py
+index cbeb787..5584270 100644
+--- a/backend/tests/test_cs_remnant_prefix.py
++++ b/backend/tests/test_cs_remnant_prefix.py
+@@ -17,7 +17,8 @@ def test_remnant_plus_fewer_full_sheets():
+     items = [Item(f"p{i}", i + 1, l, w, not g) for i, (l, w, q, g) in enumerate(PARTS) for _k in range(q)]
+     assert len(items) == 80
+     cut = CSCutParams(kerf=3, trim_length=2, trim_width=2, use_grain=True, max_rotations=4, multiplicity=2,
+-                      fill_packet=90, prefer_big_pack=True, quality="normal", strip_sort=3, in_strip_sort=3, min_trim_cut=5)
++                      fill_packet=90, prefer_big_pack=True, quality="normal", strip_sort=3, in_strip_sort=3, min_trim_cut=5,
++                      deep_trim=False)  # deep_trim=False: zich aniq joylashuv sinovi (KDT tekislash qoidasi — test_cs_deep_trim.py)
+     mat = CSMaterialParams(thickness=16, remnant_min_side1=1000, remnant_min_side2=500, remnant_min_area=0.5)
+     stock = [StockSheet(id="R", length=750, width=1830, qty=1), StockSheet(id="L", length=2750, width=1830, qty=10000)]
+     r = optimize(items, stock, cut, mat)
+diff --git a/backend/tests/test_cs_stock_min_material.py b/backend/tests/test_cs_stock_min_material.py
+index 20f6c7e..933088e 100644
+--- a/backend/tests/test_cs_stock_min_material.py
++++ b/backend/tests/test_cs_stock_min_material.py
+@@ -38,7 +38,7 @@ def test_remnant_still_first_when_it_saves_a_sheet():
+ 
+ def _material(st):
+     items = [mod.Item(f"p{u}", u, l, w, True) for u, l, w, n in P for _ in range(n)]
+-    cut = CSCutParams(kerf=3, trim_length=2, trim_width=2, max_rotations=6)
++    cut = CSCutParams(kerf=3, trim_length=2, trim_width=2, max_rotations=6, deep_trim=False)  # deep_trim=False: zich aniq joylashuv sinovi
+     res = mod.optimize(items, st, cut, CSMaterialParams(remnant_min_side1=1000, remnant_min_side2=500, remnant_min_area=0.5))
+     assert not validate(res, items, st, cut) and not res.unplaced
+     return round(sum(m.sheet_length * m.sheet_width * m.copies for m in res.maps) / 1e6, 3), sorted(m.sheet_id for m in res.maps)
+diff --git a/backend/tests/test_cs_tail_column.py b/backend/tests/test_cs_tail_column.py
+index 8b3f52a..1efa555 100644
+--- a/backend/tests/test_cs_tail_column.py
++++ b/backend/tests/test_cs_tail_column.py
+@@ -11,7 +11,7 @@ PARTS = [("sokl", 100, 1150, 3), ("fasad", 717, 337, 8), ("fasad2", 237, 604, 3)
+ def test_long_thin_parts_go_to_far_edge_column():
+     items = [Item(pid, n + 1, l, w, True) for n, (pid, l, w, q) in enumerate(PARTS) for _k in range(q)]
+     cut = CSCutParams(kerf=3, trim_length=2, trim_width=2, use_grain=False, max_rotations=6, complex_strips=True,
+-                      min_trim_cut=5, quality="normal")
++                      min_trim_cut=5, quality="normal", deep_trim=False)  # deep_trim=False: zich aniq joylashuv sinovi (KDT tekislash qoidasi — test_cs_deep_trim.py)
+     stock = [StockSheet(id="L", length=2440, width=1220, qty=10000)]
+     r = optimize(items, stock, cut, CSMaterialParams(thickness=16))
+     assert not r.unplaced and len(r.maps) == 1
+diff --git a/backend/tests/test_editor_place_free.py b/backend/tests/test_editor_place_free.py
+index 52e5fdc..f6e6d5c 100644
+--- a/backend/tests/test_editor_place_free.py
++++ b/backend/tests/test_editor_place_free.py
+@@ -32,7 +32,7 @@ def test_place_into_merged_free_column(client, sl, keep, rot):
+     cs = p["operations"][0]["id"]
+     client.patch(f"/api/projects/{pid}/operations/{cs}",
+                  json={"cs_cut": {"kerf": 3, "trim_length": 2, "trim_width": 2, "use_grain": False, "max_rotations": ROT,
+-                                  "min_trim_cut": 5}})
++                                  "min_trim_cut": 5, "deep_trim": False}})
+     sid = _cs(client.get(f"/api/projects/{pid}").json(), cs)["sheets"][0]["id"]
+     client.put(f"/api/projects/{pid}/operations/{cs}/sheets", json=[{"id": sid, "length": 2440, "width": 1220, "qty": 10000}])
+     parts = [("sokl", 100, sl, 3), ("fasad", 717, 337, 8), ("fasad2", 237, 604, 3)]
+@@ -92,7 +92,7 @@ def test_sliver_slot_falls_back(client):
+     cs = p["operations"][0]["id"]
+     client.patch(f"/api/projects/{pid}/operations/{cs}",
+                  json={"cs_cut": {"kerf": 3, "trim_length": 2, "trim_width": 2, "use_grain": False, "max_rotations": 6,
+-                                  "min_trim_cut": 5}})
++                                  "min_trim_cut": 5, "deep_trim": False}})
+     sid = _cs(client.get(f"/api/projects/{pid}").json(), cs)["sheets"][0]["id"]
+     client.put(f"/api/projects/{pid}/operations/{cs}/sheets", json=[{"id": sid, "length": 2440, "width": 1220, "qty": 10000}])
+     client.post(f"/api/projects/{pid}/operations/{cs}/parts",
+diff --git a/backend/tests/test_rules_v2.py b/backend/tests/test_rules_v2.py
+index 00ef36c..5c59bf4 100644
+--- a/backend/tests/test_rules_v2.py
++++ b/backend/tests/test_rules_v2.py
+@@ -468,7 +468,7 @@ LIMITED_3SHEETS = [
+ def test_limited_stock_fits_all_parts():
+     items = [Item(f"p{i}_{k}", i, L, W, not g) for i, (L, W, q, g) in enumerate(LIMITED_3SHEETS) for k in range(q)]
+     st = [StockSheet(id="a", length=580, width=1830, qty=1), StockSheet(id="b", length=2750, width=1830, qty=2)]
+-    cut = CSCutParams(kerf=3, trim_length=2, trim_width=2, max_rotations=6, quality="normal")
++    cut = CSCutParams(kerf=3, trim_length=2, trim_width=2, max_rotations=6, quality="normal", deep_trim=False)  # deep_trim=False: zich aniq joylashuv sinovi (KDT tekislash qoidasi — test_cs_deep_trim.py)
+     res = optimize(items, st, cut, CSMaterialParams())
+     assert not validate(res, items, st, cut)
+     assert res.unplaced == [] and res.total_sheets == 3
+diff --git a/docs/suhbat/01_KONTEKST.md b/docs/suhbat/01_KONTEKST.md
+index 2e785a0..4c4e99b 100644
+--- a/docs/suhbat/01_KONTEKST.md
++++ b/docs/suhbat/01_KONTEKST.md
+@@ -104,6 +104,19 @@
+   haqiqiy (tozalangan) o'lcham (`clean_edges`, qayta ishlatishda torsovkasiz); qoldiq faqat aynan material kodi bo'yicha.
+   Testlar `test_remnant_assign.py`, e2e `remnant_assign.spec.ts`, `picker_checkbox.spec.ts` (jadval tanlash katagi tuzatildi).
+ 
++## Holat (2026-12-16 — KDT pilniy markaz: 3–4-darajali polosada detal 2–3 mm kalta chiqardi)
++- Stanokdan (flesh `MX_KROY_TRIM_XATO_2026-12-16`): KDT 3+ darajali (ichida yana kesiladigan) polosani avval
++  (torsovka + propil) / 2 ga tekislaydi (`trim` 2.5 / 2.65 / 2.75). MX kroyi bunday polosani oxirigacha to'liq to'ldirardi →
++  oxirgi detal shuncha kalta (1308 Diyor: 80 + 568 + 568 = 1224.6, ikkinchi 568 → 565.35). 7 zakaz, 10 kunda. Fayllarni GibLab
++  «KDT-PreSize» postprotsessori yozgan (kroy MX dan) — shuning uchun tuzatish optimizatorda.
++- `CSCutParams.deep_trim` (standart ✓, CS «Параметры» → «Торцовка полос 3-го уровня и глубже»): `optimizer.deep_trim` = r;
++  `_make_child` chuqur konteynerda bo'laklarni r dan boshlaydi (`cfg.deep`, `deep_from`; polosa hovuzida 1), boshqa qidiruv
++  yo'llari `_strips_ok` → `_deep_ok` bilan rad etiladi. GibLab real fayllarida ham chuqur polosada joy qoldirilgan (531 / 532).
++  KDT yozuvchi (`saw_kdt_xml`): trim = min(off1 / 2, bor joy) + `KdtSigmaydi` (shart buzilsa fayl chiqmaydi).
++- Natija: flesh 7 zakaz qayta kesildi — kalta polosa 9 → 0, listlar teng. Korpus: kalta polosa 253 (125 kroy) → 0, listlar
++  1186 → 1193 (5 kroyda +1 — narxi; foydalanuvchi standart yoqiq qoldirdi), xato 0. Zich aniq joylashuv testlari
++  `deep_trim=False` bilan; yangi test `test_cs_deep_trim.py`; korpus `compare.py` «chuqur polosa» qatorini chiqaradi.
++
+ ## Holat (2026-11-30 — figurali chek: Bazis → GibLab / MX → MES to'liq zanjir)
+ - Shikoyat: yangi skript bilan chiqarilgan fayldan chek kelishilganidek chiqmadi. Sabablar: (1) MES `.project` yuklaganda figurani
+   umuman hisoblamasdi (faqat MX paketi) → MES `services/giblab/figura.py` (geometriya MX `figure.py` / `xnc.py` dan aynan; birini
+diff --git a/frontend/scripts/i18n_src.py b/frontend/scripts/i18n_src.py
+index d55a8db..deee1f7 100644
+--- a/frontend/scripts/i18n_src.py
++++ b/frontend/scripts/i18n_src.py
+@@ -156,6 +156,8 @@ P = {
+  "min_strip": ("Минимальная ширина полосы", "Polosa min. eni"), "max_strip": ("Максимальная ширина полосы", "Polosa maks. eni"),
+  "max_strip_len": ("Максимальная длина полосы", "Polosa maks. uzunligi"), "min_trim": ("Минимальная обрезка", "Minimal qirqim"),
+  "min_trim_hint": ("Остаток между деталью и резом меньше этого значения недопустим (кроме края листа)", "Detal va kesim orasidagi bundan kichik qoldiq taqiqlanadi"),
++ "deep_trim": ("Торцовка полос 3-го уровня и глубже", "3-daraja va chuqurroq polosalarni tekislash"),
++ "deep_trim_hint": ("Пильный центр (KDT) сначала торцует такую полосу на (торцовка + пропил) / 2 — в полосе оставляется место, иначе последняя деталь выйдет короче", "Pilniy markaz (KDT) bunday polosani avval (torsovka + propil) / 2 ga tekislaydi — polosada joy qoldiriladi, aks holda oxirgi detal kalta chiqadi"),
+  "merge": ("Объединение деталей", "Detallarni birlashtirish"), "save_draw": ("Сохранение чертежа карт кроя", "Kroy kartalari chizmasini saqlash"),
+  "allowance": ("Припуск на обработку заготовки", "Zagotovka ishlov pripuski"),
+ }
+diff --git a/frontend/src/api/types.ts b/frontend/src/api/types.ts
+index c48b579..8759468 100644
+--- a/frontend/src/api/types.ts
++++ b/frontend/src/api/types.ts
+@@ -70,7 +70,7 @@ export interface CSCutParams {
+   complex_strips: boolean;
+   max_rotations: number; pack_height: number; multiplicity: number; fill_packet: number; quality: Quality;
+   max_part_types_per_map: number; prefer_big_pack: boolean; strip_sort: StripSortV; in_strip_sort: StripSortV;
+-  min_strip_width: number; max_strip_width: number; max_strip_length: number; min_trim_cut: number;
++  min_strip_width: number; max_strip_width: number; max_strip_length: number; min_trim_cut: number; deep_trim?: boolean;
+   merge_parts: boolean; save_drawings: boolean; machining_allowance: number;
+   /** «Использовать остатки со склада» — kroydan keyin bazadan mos qoldiq qidiriladi */
+   use_warehouse?: boolean;
+diff --git a/frontend/src/features/cs/CsParams.tsx b/frontend/src/features/cs/CsParams.tsx
+index 4b8c1db..19dd2dc 100644
+--- a/frontend/src/features/cs/CsParams.tsx
++++ b/frontend/src/features/cs/CsParams.tsx
+@@ -149,6 +149,8 @@ ${t("cs.params_invalidate_text")}` : ""),
+           <Field label={t("cs.p.max_strip")} unit={t("u.mm")} hint={t("cs.p.max_strip_hint")} help="max_strip"><Num value={c.max_strip_width} min={0} max={20000} onCommit={(v) => pc({ max_strip_width: n(v) })} /></Field>
+           <Field label={t("cs.p.max_strip_len")} unit={t("u.mm")} help="max_strip_len"><Num value={c.max_strip_length} min={0} max={100000} onCommit={(v) => pc({ max_strip_length: n(v, 10000) })} /></Field>
+           <Field label={t("cs.p.min_trim")} unit={t("u.mm")} hint={t("cs.p.min_trim_hint")} help="min_trim"><Num value={c.min_trim_cut} min={0} max={500} onCommit={(v) => pc({ min_trim_cut: n(v, 5) })} /></Field>
++          <CheckRow checked={c.deep_trim ?? true} label={t("cs.p.deep_trim")} hint={t("cs.p.deep_trim_hint")}
++            onChange={(v) => pc({ deep_trim: v })} testid="cs-deep-trim" />
+           {/* Optimizatorga ulanmagan bayroqlar: qiymat loyihada saqlanadi, kroyga ta'sir qilmaydi (izoh — maslahat va «?» yordamida).
+               «Группировка деталей по свойствам» — havola, «Объединение деталей» yoqilganda faol (yordam oynasini ochadi) */}
+           <CheckRow checked={c.merge_parts} label={t("cs.p.merge")} hint={t("cs.p.merge_hint")} onChange={(v) => pc({ merge_parts: v })}
+diff --git a/frontend/src/i18n/ru.json b/frontend/src/i18n/ru.json
+index 32b67f5..c84a189 100644
+--- a/frontend/src/i18n/ru.json
++++ b/frontend/src/i18n/ru.json
+@@ -546,6 +546,8 @@
+    "cost_material": "Стоимость материала (Лист)",
+    "cost_op": "Стоимость операции",
+    "cut": "Параметры раскроя",
++   "deep_trim": "Торцовка полос 3-го уровня и глубже",
++   "deep_trim_hint": "Пильный центр (KDT) сначала торцует такую полосу на (торцовка + пропил) / 2 — в полосе оставляется место, иначе последняя деталь выйдет короче",
+    "end_offset": "Минимальный отступ в конце",
+    "end_offset_hint": "Торцовка сверху и слева; внизу и справа остаётся минимальный отступ (по умолчанию — как торцовка). К каждому значению добавляется пропил; 0 — без реза.",
+    "est_fill": "Расчетный процент заполнения",
+diff --git a/frontend/src/i18n/uz-Cyrl.json b/frontend/src/i18n/uz-Cyrl.json
+index a7536e0..3707f9b 100644
+--- a/frontend/src/i18n/uz-Cyrl.json
++++ b/frontend/src/i18n/uz-Cyrl.json
+@@ -546,6 +546,8 @@
+    "cost_material": "Материал нархи (лист)",
+    "cost_op": "Иш нархи",
+    "cut": "Крой параметрлари",
++   "deep_trim": "3-даража ва чуқурроқ полосаларни текислаш",
++   "deep_trim_hint": "Пильный марказ (KDT) бундай полосани аввал (торцовка + пропил) / 2 га текислайди — полосада жой қолдирилади, акс ҳолда охирги деталь калта чиқади",
+    "end_offset": "Охиридаги минимал отступ",
+    "end_offset_hint": "Торцовка юқори ва чап четдан; паст ва ўнгда минимал отступ қолади (стандарт — торцовка каби). Ҳар қийматга пропил қўшилади; 0 — кесим йўқ.",
+    "est_fill": "Тахминий тўлдириш фоизи",
+diff --git a/frontend/src/i18n/uz.json b/frontend/src/i18n/uz.json
+index 2aed93a..f955c66 100644
+--- a/frontend/src/i18n/uz.json
++++ b/frontend/src/i18n/uz.json
+@@ -546,6 +546,8 @@
+    "cost_material": "Material narxi (list)",
+    "cost_op": "Ish narxi",
+    "cut": "Kroy parametrlari",
++   "deep_trim": "3-daraja va chuqurroq polosalarni tekislash",
++   "deep_trim_hint": "Pilniy markaz (KDT) bunday polosani avval (torsovka + propil) / 2 ga tekislaydi — polosada joy qoldiriladi, aks holda oxirgi detal kalta chiqadi",
+    "end_offset": "Oxiridagi minimal otstup",
+    "end_offset_hint": "Torsovka yuqori va chap chetdan; past va o'ngda minimal otstup qoladi (standart — torsovka kabi). Har qiymatga propil qo'shiladi; 0 — kesim yo'q.",
+    "est_fill": "Taxminiy to'ldirish foizi",
+diff --git a/tools/bench/compare.py b/tools/bench/compare.py
+index 4fa9952..02cb8ab 100644
+--- a/tools/bench/compare.py
++++ b/tools/bench/compare.py
+@@ -31,17 +31,20 @@ def job(args):
+     cut = CSCutParams(kerf=j["kerf"], trim_length=j["trimL"], trim_width=j["trimW"], max_rotations=j["max_turns"],
+                       complex_strips=j["complex"], min_trim_cut=j["min_trim"], trim_includes_kerf=j["trim_includes_kerf"],
+                       first_cut=FirstCutDir(j["direct"]) if j["direct"] in (0, 1, 2, 3, 4) else FirstCutDir.ANY,
+-                      quality=quality)
++                      quality=quality, deep_trim=os.environ.get("DEEP_OFF") is None)
+     mat = CSMaterialParams(remnant_min_side1=j["rem1"], remnant_min_side2=j["rem2"], remnant_min_area=j["rem_area"])
+     st = [StockSheet(id="s", length=s["l"], width=s["w"])]
+     t0 = time.time()
+     res = mod.optimize(items, st, cut, mat)
+     dt = time.time() - t0
+     errs = len(validate(res, items, st, cut))
++    from app.services.validate import deep_violations
++    r = mod.deep_trim(cut.model_copy(update=dict(deep_trim=True)))
++    deep = sum(len(deep_violations(m.strips[0], r)) for m in res.maps if m.strips)
+     biz = sum(o.length * o.width / 1e6 * m.copies for m in res.maps for o in m.offcuts if o.kind == "remnant" and o.business)
+     return dict(k=k, sheets=res.total_sheets, gl=j["gl_sheets"], unpl=len(res.unplaced), t=dt, file=j["file"], op=j["op"],
+                 n=len(items), biz=round(biz, 4), gl_biz=j.get("gl_business_m2"), cut=res.total_cut_length_m,
+-                gl_cut=j.get("gl_cut_m"), errs=errs, valid=j.get("valid", True))
++                gl_cut=j.get("gl_cut_m"), errs=errs, valid=j.get("valid", True), deep=deep)
+ 
+ 
+ def main():
+@@ -67,6 +70,8 @@ def main():
+     print(f"{tag}: {len(v)} kroy | listlar MebeliX {me}, avvalgi {gl} | kam {better}, teng {len(v) - better - worse}, "
+           f"ko'p {worse} | tekshiruv xatosi {sum(o['errs'] for o in out)} | joylashmagan {sum(o['unpl'] for o in v)} | "
+           f"eng uzoq {max(o['t'] for o in out):.1f} s | jami {time.time() - t:.0f} s")
++    print(f"   chuqur polosada KDT tekislashiga joy yetmaydi: {sum(o.get('deep', 0) for o in out)} polosa, "
++          f"{sum(1 for o in out if o.get('deep'))} kroyda")
+     print(f"   listlar soni teng {len(eq)} kroyda: деловой qoldiq {bz:.1f} m² (avvalgi {gbz:.1f}) | "
+           f"kesish uzunligi {cu:.0f} m (avvalgi {gcu:.0f})")
+     for o in v:
+-- 
+2.55.0.windows.3
+

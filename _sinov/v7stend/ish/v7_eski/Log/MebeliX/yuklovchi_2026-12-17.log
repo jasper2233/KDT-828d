@@ -1,0 +1,11 @@
+14:21:44.256  Yuklovchi 0.3.0 boshlandi. Papka: C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\v7stend\ish\v7_eski\plugin\MebeliX; jarayon: V7Sinov
+14:21:44.257  PanelSaw.Base.ProcessCallbackManager turi bor assemblylar:
+  PanelSaw.Base, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null Location=''
+  PanelSaw.Base, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null Location='C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\v7stend\ish\v7_eski\PanelSaw.Base.dll'  (diskdagi nusxa — KDT ishlatmaydi, olinmaydi)
+
+14:21:44.258  KDT turlari: PanelSaw.Base, Version=1.0.0.0, Culture=neutral, PublicKeyToken=null Location=''
+  plagin turlari: IProcessCallback ProcessCallbackManager BoardInfo CompleteBoard MachineStatus MiddleBoard ProcessInfo TargetBoard
+14:21:44.259  AssemblyResolve qo'yildi (faqat «PanelSaw.Base, Culture=uz» so'roviga -> PanelSaw.Base)
+14:21:44.272  PCM topildi: OpenForms[SinovKdtOyna].kdtBoshqaruvchi
+14:21:44.274  XATO: jarayonda eski Mebelix.KdtQoshimcha, Version=0.1.0.0, Culture=neutral, PublicKeyToken=null allaqachon yuklangan (C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\v7stend\ish\v7_eski\plugin\Mebelix.KdtQoshimcha.dll). Uni plugin\ papkasidan olib tashlang.
+14:21:44.274  XATO: plagin yaratilmadi

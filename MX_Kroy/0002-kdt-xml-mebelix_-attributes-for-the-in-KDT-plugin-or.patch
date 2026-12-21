@@ -1,0 +1,528 @@
+From 829d1548247262c18ed9cb6e354f3d110aa37e9a Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Wed, 16 Dec 2026 09:51:49 +0500
+Subject: [PATCH] kdt xml: mebelix_* attributes for the in-KDT plugin (order,
+ MES label, remnants)
+
+kdt_presize_xml (v2 only) now writes extra attributes that the KDT importer
+ignores and our KDT plugin reads:
+- <panelN>: mebelix_order (mes_sent.order_number or mes_order_ref),
+  mebelix_qoldiq_list="1" when the sheet is a warehouse remnant
+- type="1" parts: mebelix_label (MES label_num, taken from the stub order the
+  .project exporter writes: project_export.mes_label_nums), mebelix_nostandart="1"
+  when the part name ends with "#"
+- type="3" parts: mebelix_remnant_no (offcut number), mebelix_qoldiq="ombor"|"mijoz"
+  from warehouse.offcut_fate, now shared with the MES package builder
+
+Inner remnant numbers are carried in GPat.inner_nos (outside GN.sig, so strip
+merging is unchanged). The <parts> section is untouched. Job param
+kdt_mebelix=0 gives byte-identical output to before; v1 is unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+---
+ backend/app/services/mes_package.py       |  23 +---
+ backend/app/services/ppfmt/_saw_giben.py  |   8 +-
+ backend/app/services/ppfmt/saw_kdt_xml.py |  73 +++++++++++-
+ backend/app/services/project_export.py    |  28 +++++
+ backend/app/services/warehouse.py         |  38 ++++++
+ backend/tests/test_ppfmt_kdt_current.py   | 137 ++++++++++++++++++++++
+ docs/mebelix/postprocessors/kdt-xml.md    |  23 ++++
+ 7 files changed, 309 insertions(+), 21 deletions(-)
+
+diff --git a/backend/app/services/mes_package.py b/backend/app/services/mes_package.py
+index d851127..e0ef570 100644
+--- a/backend/app/services/mes_package.py
++++ b/backend/app/services/mes_package.py
+@@ -28,7 +28,6 @@ from pydantic import BaseModel, ConfigDict, Field
+ 
+ from ..i18n import _
+ from ..models import OpType, Operation, PostprocessorProfile, Project
+-from . import remnant_rules
+ 
+ PACKAGE_FORMAT = "mebelix.kroy.mes-package"
+ VERSION = 1
+@@ -459,7 +458,7 @@ def build(project: Project, *, mes_order_id: Optional[int] = None, mes_order_num
+     from .calc import edge_usage, op_part, total_qty, warehouse_request
+     from .postprocessors import MACHINE_BY_KEY, pp_label
+     from .render import part_edges, rotate_edges
+-    from .warehouse import rem_key
++    from .warehouse import offcut_fate
+ 
+     if files not in ("inline", "meta"):
+         raise HTTPException(400, _("mes_pkg_files"))
+@@ -551,13 +550,11 @@ def build(project: Project, *, mes_order_id: Optional[int] = None, mes_order_num
+         stock = {s.id: s for s in o.sheets}
+         kerf = float(o.cs_cut.kerf) if o.type == OpType.CS and o.cs_cut else float(o.cl.kerf) if o.type == OpType.CL and o.cl else 0.0
+         cm = CutMapMaterial(material_ref=o.id, kind=_kind(o), kerf=kerf)
+-        taken_left = {k: int(v or 0) for k, v in (res.taken_remnants or {}).items()}
+         # Omborga olib qolinadigan bo'lak — `warehouse.kept_pieces` / MES kirimi bilan AYNAN bir qoida (foiz yoki
+         # texnolog tanlovi, qoida yo'q bo'lsa деловой). Avval paket faqat деловой belgisiga qarardi: foiz qoidasi
+         # bilan MES ga yozilgan bo'lak paketda yo'q edi — MES unga ATX yorlig'i chiqarolmasdi (EKO 3e)
+-        cls = remnant_rules.classify(o, None, require_rule=False) if o.type == OpType.CS else None
+-        keep_keys = {pc["key"] for pc in cls["pieces"] if pc["keep"]} if cls is not None else None
+-        for m in res.maps:
++        fate = offcut_fate(o)
++        for mi, m in enumerate(res.maps):
+             no += 1
+             st = stock.get(m.sheet_id)
+             rid = st.source_remnant_id if st else None
+@@ -586,12 +583,8 @@ def build(project: Project, *, mes_order_id: Optional[int] = None, mes_order_num
+                         if i < len(pk.instances):
+                             pk.instances[i].pattern_no, pk.instances[i].cell_index, pk.instances[i].sheet_copy = no, c.cell, cp
+                             next_inst[pk.mx_id] = i + 1
+-            for of in m.offcuts:
+-                if keep_keys is not None and not getattr(of, "in_part", False):
+-                    kept = remnant_rules.piece_key(m.index, round(max(of.length, of.width), 1),
+-                                                   round(min(of.length, of.width), 1)) in keep_keys
+-                else:
+-                    kept = of.kind == "remnant" and bool(of.business)
++            for oi, of in enumerate(m.offcuts):
++                kept, dest = fate.get((mi, oi), (False, []))
+                 if of.kind != "remnant" and not kept:
+                     continue
+                 c = CutCell(cell=len(cells) + 1, x=of.x, y=of.y, w=of.length, h=of.width, waste=True,
+@@ -600,11 +593,7 @@ def build(project: Project, *, mes_order_id: Optional[int] = None, mes_order_num
+                 if not kept:
+                     continue
+                 for cp in range(1, m.copies + 1):
+-                    k = rem_key(True, of.length, of.width)
+-                    to_wh = True
+-                    if taken_left.get(k, 0) > 0:
+-                        taken_left[k] -= 1
+-                        to_wh = False
++                    to_wh = dest[cp - 1]
+                     n = len(remnants) + 1
+                     remnants.append(Remnant(id=f"ATX-{number}-{n}" if number else None, n=n, material_ref=o.id,
+                                             material_code=o.code, material_name=o.name, thickness=_thickness(o),
+diff --git a/backend/app/services/ppfmt/_saw_giben.py b/backend/app/services/ppfmt/_saw_giben.py
+index f699e8a..f931a21 100644
+--- a/backend/app/services/ppfmt/_saw_giben.py
++++ b/backend/app/services/ppfmt/_saw_giben.py
+@@ -77,6 +77,9 @@ class GPat:
+     off2: float                  # 2-daraja boshidagi siljish
+     kids: list[GN]
+     rest: Optional[GRest] = None
++    # ichki qoldiqlar (`GN.rest`) raqamlari (Д№) — daraxtni yoyish tartibida (bolalar, keyin otaning qoldig'i; takrorlar
++    # ham alohida). `GN.sig()` ga kirmaydi: raqami farqli, lekin bir xil polosalar avvalgidek bitta yozuvga birlashadi
++    inner_nos: list[int] = field(default_factory=list)
+     dropped: int = 0             # surilgan joylar soni: o'rtadagi chiqindi yoki bo'lak boshidagi siljish (format
+     #                              ularni ifodalamaydi — bo'laklar oldinga suriladi)
+ 
+@@ -157,7 +160,8 @@ def pattern(job: SawJob, m: SawMap) -> Optional[GPat]:
+                 lead = max(0.0, _start(c.children[0], o) - _start(c, o)) if level >= 2 else 0.0
+                 g = GN(size, kids=merge(conv(c, o, size, level + 1, g_rest := [])), lead=lead)
+                 if g_rest:
+-                    g.rest = g_rest[0]
++                    g.rest = g_rest[0][:3]
++                    pat.inner_nos.append(g_rest[0][3])
+                 out.append(g)
+             else:
+                 seen_waste = True
+@@ -165,7 +169,7 @@ def pattern(job: SawJob, m: SawMap) -> Optional[GPat]:
+                 if r is not None and level == 1:
+                     rests.append(r)
+                 elif r is not None and inner is not None and c.kind == "W" and c.rem:
+-                    inner.append((size, r.l, r.w))
++                    inner.append((size, r.l, r.w, r.rem))
+         return out
+ 
+     pat.kids = merge(conv(root, axis, pat.dimx, 1))
+diff --git a/backend/app/services/ppfmt/saw_kdt_xml.py b/backend/app/services/ppfmt/saw_kdt_xml.py
+index 01637a4..5390f7f 100644
+--- a/backend/app/services/ppfmt/saw_kdt_xml.py
++++ b/backend/app/services/ppfmt/saw_kdt_xml.py
+@@ -38,6 +38,65 @@ def _tag(name: str, attrs: dict, close: bool) -> str:
+     return f"<{name} {body}{'/' if close else ''}>"
+ 
+ 
++class _Mx:
++    """MebeliX qo'shimcha atributlari (`mebelix_*`, faqat v2) uchun ma'lumot. KDT o'quvchisi
++    (`PanelSaw.Import.FileReadXml.ReadXml`) faqat o'zi biladigan atribut nomlarini o'qiydi — bularni e'tiborsiz qoldiradi;
++    ularni KDT ichidagi o'zimizning plagin o'qiydi (detalni bo'yash, MES detalini topish)."""
++
++    def __init__(self, job: SawJob):
++        pr, op = job.project, job.op
++        sent = getattr(pr, "mes_sent", None)
++        # MES buyurtma raqami (B-YYYY-NNN): «Отправить в MES» dan keyin `mes_sent.order_number`, MES buyurtmasidan yasalgan
++        # loyihada `mes_order_ref` (MES uni buyurtma raqami bilan beradi)
++        self.order = ((getattr(sent, "order_number", "") or "").strip() or (pr.mes_order_ref or "").strip())
++        self.rem_sheets = {s.id for s in op.sheets if s.is_remnant or s.source_remnant_id}
++        self.custom = {p.uid for p in job.parts if (p.name or "").strip().endswith("#")}     # nostandart: nom oxirida «#»
++        # MES etiketka raqami — `.project` eksporti yozadigan stub tartibidan (operatsiya loyihada bo'lmasa — yo'q)
++        self.labels: dict[int, int] = {}
++        if any(o is op for o in pr.operations):
++            try:
++                from ..project_export import mes_label_nums
++                self.labels = mes_label_nums(pr).get(op.id, {})
++            except Exception:      # noqa: BLE001 — eksport qurilmasa raqam yozilmaydi, XML baribir chiqadi
++                self.labels = {}
++        # qoldiq taqdiri (omborga / mijozga) — MES paketi bilan bitta qoida (`warehouse.offcut_fate`)
++        self.fate: dict[tuple[int, int], tuple[bool, list[bool]]] = {}
++        if op.result and op.result.maps and len(op.result.maps) == len(job.maps):
++            try:
++                from ..warehouse import offcut_fate
++                self.fate = offcut_fate(op)
++            except Exception:      # noqa: BLE001
++                self.fate = {}
++
++    def panel(self, job: SawJob, P, pa: dict) -> None:
++        if self.order:
++            pa["mebelix_order"] = _attr(self.order)
++        if P.map.is_remnant or P.map.sheet_id in self.rem_sheets:
++            pa["mebelix_qoldiq_list"] = "1"
++
++    def part(self, uid: int, pa: dict) -> None:
++        if uid in self.labels:
++            pa["mebelix_label"] = str(self.labels[uid])
++        if uid in self.custom:
++            pa["mebelix_nostandart"] = "1"
++
++    def rest(self, job: SawJob, P, number: int, pa: dict) -> None:
++        if not number:
++            return
++        pa["mebelix_remnant_no"] = str(number)
++        mi = next((i for i, m in enumerate(job.maps) if m is P.map), None)
++        oi = next((i for i, o in enumerate(P.map.offcuts) if o.get("number") == number and o.get("kind") == "remnant"),
++                  None) if mi is not None else None
++        if oi is None:
++            return
++        _kept, dest = self.fate.get((mi, oi), (False, []))
++        if dest and all(dest):
++            pa["mebelix_qoldiq"] = "ombor"
++        elif dest and not any(dest):
++            pa["mebelix_qoldiq"] = "mijoz"
++        # nusxalarning bir qismi omborga, bir qismi mijozga — aniq emas, yozilmaydi
++
++
+ def xml_text(job: SawJob, v2: bool = False) -> str:
+     """KDT XML. v1 — 2021 yilgi onlayn namuna (ko'p qatorli, `print_code` siz). v2 — korxonada stanokda hozir ishlayotgan
+     fayllar (2026-10-26, `post/` — 10 buyurtma): bitta qator, atributlar alifbo tartibida, detal va qoldiqda `print_code`
+@@ -52,6 +111,8 @@ def xml_text(job: SawJob, v2: bool = False) -> str:
+     # 0 dan farqli bo'lsa detal ustiga kumush punktir chiziqlar chizadi — operator teksturani KDT'ning o'zida ko'radi.
+     # Faqat teksturali detalga yoziladi: qolgan fayllar avvalgidek bayt-ma-bayt. `kdt_texture=0` sozlamasi o'chiradi.
+     grain_uid = {p.uid for p in job.parts if p.grain} if str(job.params.get("kdt_texture", "1")) != "0" else set()
++    # `mebelix_*` atributlari (sinf `_Mx`): `kdt_mebelix=0` — o'chiq, fayl avvalgidek bayt-ma-bayt
++    mx = _Mx(job) if v2 and str(job.params.get("kdt_mebelix", "1")) != "0" else None
+     nid = [ID_START]
+     nodeno = 0
+     rests: list[tuple[str, float, float]] = []
+@@ -64,11 +125,14 @@ def xml_text(job: SawJob, v2: bool = False) -> str:
+ 
+     for pi, P in enumerate(patterns(job), 1):
+         L, W = P.dimy, P.dimx
++        inner_nos = iter(P.inner_nos)                  # ichki qoldiqlar raqamlari — `build` yoyish tartibida
+         if v2:
+             pa = dict(l=num(L), w=num(W), material=_attr(job.material_name), code=_attr(sheet_code(job, P)),
+                       thickness=num(job.thickness), saw=num(kerf), num=str(P.copies))
+             if job.material_code:
+                 pa["mcode"] = _attr(job.material_code)
++            if mx is not None:
++                mx.panel(job, P, pa)
+             out.append(_tag(f"panel{pi}", pa, False))
+         else:
+             attrs = f'l="{num(L)}" w="{num(W)}" material="{_attr(job.material_name)}"'
+@@ -91,7 +155,8 @@ def xml_text(job: SawJob, v2: bool = False) -> str:
+                         nd["ch"] = build(c.kids, lvl + 1)
+                         if v2 and c.rest is not None:              # polosa oxiridagi деловой qoldiq
+                             code = f"O{len(rests) + 1}"
+-                            nd["ch"].append(dict(cut=c.rest[0], type="3", code=code, id=newid(), ch=[]))
++                            nd["ch"].append(dict(cut=c.rest[0], type="3", code=code, id=newid(), ch=[],
++                                                 rno=next(inner_nos, 0)))
+                             rests.append((code, c.rest[1], c.rest[2]))
+                     else:
+                         nd["code"] = str(c.uid)
+@@ -103,7 +168,7 @@ def xml_text(job: SawJob, v2: bool = False) -> str:
+         if P.rest is not None:
+             raw = P.rest_raw(kerf)
+             code = f"O{len(rests) + 1}"
+-            strips.append(dict(cut=raw, type="3", code=code, id=newid(), ch=[]))
++            strips.append(dict(cut=raw, type="3", code=code, id=newid(), ch=[], rno=P.rest.number))
+             # qoldiq o'lchami list koordinatasida, torsovkasiz: 1-daraja o'qi bo'ylab `raw`, ko'ndalang — butun list
+             rests.append((code, raw, W) if P.axis == "x" else (code, W, raw))
+         root = dict(l=L, w=W, x=0.0, y=0.0, layer=1, id=0, ch=strips, trim=P.off1)
+@@ -138,8 +203,12 @@ def xml_text(job: SawJob, v2: bool = False) -> str:
+                         pa["print_code"] = str(pno.get(int(c["code"]), c["code"])) if c["code"].isdigit() else c["code"]
+                         if c["code"].isdigit() and int(c["code"]) in grain_uid:
+                             pa["texture"] = "1"
++                        if mx is not None and c["code"].isdigit():
++                            mx.part(int(c["code"]), pa)
+                     elif c["type"] == "3":
+                         pa["print_code"] = c["code"]
++                        if mx is not None:
++                            mx.rest(job, P, c.get("rno", 0), pa)
+                     out.append(_tag("part", pa, True))
+                 if n["ch"]:
+                     out.append(f"</no.{nodeno}>")
+diff --git a/backend/app/services/project_export.py b/backend/app/services/project_export.py
+index 5c79d68..095c3e3 100644
+--- a/backend/app/services/project_export.py
++++ b/backend/app/services/project_export.py
+@@ -651,6 +651,34 @@ def _serialize(root: ET.Element) -> bytes:
+     return (PROLOG + "\n" + text + "\n").encode("utf-8")
+ 
+ 
++def mes_label_nums(project: Project) -> dict[str, dict[int, int]]:
++    """MES `.project` ni o'qiganda detalga beradigan etiketka raqami (`label_num`): CS op id → {detal uid → raqam}.
++    MES parseri fayldagi hamma `<operation typeId="CS">` ichidagi `<part id>` stublarini fayl bo'ylab ketma-ket sanaydi
++    (detallar, list qatorlari va qoldiq qatorlari ham) va detal qatoriga oxirgi stub raqamini yozadi (bir qator bir nechta
++    operatsiyada bo'lsa — keyingisi). Shuning uchun raqam shu eksporterning o'zi yozadigan daraxtdan olinadi (qayta
++    hisoblanmaydi — eksport o'zgarsa ham farq qilmaydi). KDT XML (`ppfmt/saw_kdt_xml.py`, `mebelix_label`) ishlatadi."""
++    ex = _Exporter(project)
++    root = ex.build()
++    lab: dict[str, int] = {}
++    n = 0
++    for oe in root.findall("operation"):
++        if oe.get("typeId") != "CS":
++            continue
++        for st in oe.findall("part"):
++            n += 1
++            lab[st.get("id", "")] = n
++    out: dict[str, dict[int, int]] = {}
++    for o in project.operations:
++        if o.type != OpType.CS or o.id not in ex.op_eid:
++            continue
++        d = out.setdefault(o.id, {})
++        for pt in o.parts:
++            v = lab.get(ex.part_eid.get(id(pt), ""))
++            if v is not None:
++                d[pt.uid] = v
++    return out
++
++
+ def export_project(project: Project, *, validate: bool = True) -> ExportResult:
+     """Loyiha → `.project` (UTF-8 XML). `validate=True` — natija o'z sxemamiz bo'yicha tekshiriladi (xato — `ExportError`)."""
+     ex = _Exporter(project)
+diff --git a/backend/app/services/warehouse.py b/backend/app/services/warehouse.py
+index 9efe0f1..9bcbc0d 100644
+--- a/backend/app/services/warehouse.py
++++ b/backend/app/services/warehouse.py
+@@ -198,6 +198,44 @@ def client_pieces(op: Operation, rules=None) -> list[dict]:
+             for (L, W), n in sorted(cnt.items(), key=lambda kv: -kv[0][0] * kv[0][1])]
+ 
+ 
++def offcut_fate(op: Operation, rules=None) -> dict[tuple[int, int], tuple[bool, list[bool]]]:
++    """Kroy natijasidagi har bo'lak taqdiri: (karta `result.maps` dagi o'rni, `offcuts` dagi o'rni) → (kept, nusxalar).
++    kept — omborga olinadigan bo'lak (foiz qoidasi / texnolog tanlovi, qoida yo'q bo'lsa деловой); nusxalar — har karta nusxasi
++    uchun True (omborga) / False (mijozga: «Исп. кол-во» kept bo'lakdan ayriladi, foiz qoidasi bo'yicha mijozga bo'lak — hamma
++    nusxasi False). Na omborga, na mijozga bo'lakda ro'yxat bo'sh. Bitta qoida — MES paketi (`mes_package.build`) va KDT XML
++    (`ppfmt/saw_kdt_xml.py`, `mebelix_qoldiq`) shundan oladi, ular bir-biridan farq qilmasin."""
++    res = op.result
++    if not res:
++        return {}
++    cls = remnant_rules.classify(op, rules, require_rule=False) if op.type == OpType.CS else None
++    keep_keys = {pc["key"] for pc in cls["pieces"] if pc["keep"]} if cls is not None else None
++    # `client_pieces` dagi shart: qoida bo'lsa — foizdan kichik qoldiq, qoida yo'q — texnolog «mijozga» deb belgilagani
++    client_keys = {pc["key"] for pc in cls["pieces"] if not pc["keep"] and pc["kind"] == "remnant"
++                   and (cls["percent"] is not None or pc["manual"])} if cls is not None else set()
++    taken_left = {k: int(v or 0) for k, v in (res.taken_remnants or {}).items()}
++    out: dict[tuple[int, int], tuple[bool, list[bool]]] = {}
++    for mi, m in enumerate(res.maps):
++        for i, of in enumerate(m.offcuts):
++            key = remnant_rules.piece_key(m.index, round(max(of.length, of.width), 1), round(min(of.length, of.width), 1))
++            if keep_keys is not None and not getattr(of, "in_part", False):
++                kept = key in keep_keys
++            else:
++                kept = of.kind == "remnant" and bool(of.business)
++            dest: list[bool] = []
++            if kept:
++                k = rem_key(True, of.length, of.width)
++                for _cp in range(m.copies):
++                    if taken_left.get(k, 0) > 0:
++                        taken_left[k] -= 1
++                        dest.append(False)
++                    else:
++                        dest.append(True)
++            elif key in client_keys and not getattr(of, "in_part", False):
++                dest = [False] * m.copies
++            out[(mi, i)] = (kept, dest)
++    return out
++
++
+ def business_remnants(op: Operation) -> list[dict]:
+     """Omborga yoziladigan qoldiqlar (nusxalar bilan), xom o'lcham bo'yicha guruhlangan (`kept_pieces` yig'indisi)."""
+     cnt: Counter = Counter()
+diff --git a/backend/tests/test_ppfmt_kdt_current.py b/backend/tests/test_ppfmt_kdt_current.py
+index 806ae57..fda277f 100644
+--- a/backend/tests/test_ppfmt_kdt_current.py
++++ b/backend/tests/test_ppfmt_kdt_current.py
+@@ -78,6 +78,143 @@ def test_kdt_xml_v2_children_in_map_order_and_inner_remnant():
+     assert '<part code="O1" l="377" ' in xml and any(n.endswith("/O1.emf") for n in inner)
+ 
+ 
++# ---------------------------------------------------------------- arra (v2): `mebelix_*` atributlari
++
++def _cs(name, parts, **sheet):
++    from app.models import CSCutParams, CSMaterialParams, StockSheet
++    return Operation(type=OpType.CS, name=name, code=name[:4], cs_material=CSMaterialParams(thickness=16),
++                     cs_cut=CSCutParams(kerf=3, trim_length=2, trim_width=2, pack_height=40),
++                     sheets=[StockSheet(length=2750, width=1830, qty=10000, **sheet)], parts=parts)
++
++
++def _mx_project():
++    """Ikki CS operatsiya (MES `label_num` 2-operatsiyada siljiydi), MES buyurtma raqami, nostandart («#») detal."""
++    from app.services.calc import run_cutting
++    prod = Product(name="Shkaf", code="01")
++    p1 = [Part(uid=i, name=f"01_{i:03d}", code=f"01_{i:03d}", length=700, width=300 + 10 * i, qty=2, product_id=prod.id)
++          for i in range(1, 4)]
++    p2 = [Part(uid=11, name="02_001 eshik", code="02_001", length=900, width=400, qty=1, product_id=prod.id),
++          Part(uid=12, name="02_002 polka #", code="02_002", length=500, width=350, qty=2, product_id=prod.id)]
++    op1, op2 = _cs("LDSP OQ", p1), _cs("MDF KUL", p2)
++    pr = Project(name="9002 sinov", products=[prod], operations=[op1, op2], mes_order_ref="B-2026-047")
++    for o in (op1, op2):
++        run_cutting(pr, o, quality="fast")
++        assert o.result and o.result.maps
++    return pr, op1, op2
++
++
++def _xml(pr, op, **params):
++    from app.services.ppfmt.saw_kdt_xml import xml_text
++    job = ppfmt.saw_job(pr, op)
++    job.params.update(params)
++    return xml_text(job, v2=True)
++
++
++def _mes_label_nums(pr) -> dict[int, int]:
++    """MES parseri (`giblab/parser.py` — fayl bo'ylab bitta hisoblagich, faqat `typeId="CS"` operatsiyalardagi har `<part>`
++    stubi, detal qatoriga oxirgi raqam) eksport qilingan `.project` dan beradigan `label_num`: fayl detal id → raqam."""
++    import xml.etree.ElementTree as ET
++    from app.services.project_export import export_project
++    root = ET.fromstring(export_project(pr, validate=False).xml)
++    out, n = {}, 0
++    for op in root.findall("operation"):
++        if op.get("typeId") != "CS":
++            continue
++        for st in op.findall("part"):
++            n += 1
++            out[int(st.get("id"))] = n
++    return out
++
++
++def _sorted_attrs(txt):
++    for tag in re.findall(r"<(?:panel\d+|no\.\d+|part) [^>]*>", txt):
++        keys = re.findall(r' (\w+)="', tag)
++        assert keys == sorted(keys), tag
++
++
++def test_kdt_xml_v2_mebelix_order_label_custom():
++    pr, op1, op2 = _mx_project()
++    mes = _mes_label_nums(pr)
++    for op in (op1, op2):
++        txt = _xml(pr, op)
++        _sorted_attrs(txt)
++        panels = re.findall(r"<panel\d+ [^>]*>", txt)
++        assert panels and all('mebelix_order="B-2026-047"' in t for t in panels)
++        assert "mebelix_qoldiq_list" not in txt
++        parts = re.findall(r'<part code="(\d+)" cut="[^"]*" id="\d+" ([^>]*)type="1"/>', txt)
++        assert {int(c) for c, _ in parts} == {p.uid for p in op.parts}
++        for code, rest in parts:
++            lab = re.search(r'mebelix_label="(\d+)"', rest)
++            assert lab and int(lab.group(1)) == mes[int(code)], (code, rest)      # MES parseri bilan aynan bir xil
++            assert ('mebelix_nostandart="1"' in rest) == (code == "12")
++        # `<parts>` ro'yxati o'zgarmaydi (qoldiq etiketkalari `rests_of` regexi shunga tayanadi)
++        assert "mebelix" not in txt[txt.index("<parts>"):]
++    # 2-operatsiyada raqam print_code dan 1-operatsiya stublari (detallar + list + qoldiq qatorlari) qadar siljigan
++    txt2 = _xml(pr, op2)
++    m = re.search(r'code="11" cut="[^"]*" id="\d+" mebelix_label="(\d+)" print_code="1" type="1"', txt2)
++    assert m and int(m.group(1)) > len(op1.parts) + len(op1.sheets)
++
++
++def test_kdt_xml_v2_mebelix_off_is_byte_identical():
++    """`kdt_mebelix=0` — hech qanday `mebelix_` yozilmaydi; yoqilganda faqat atributlar qo'shiladi (qolgani bayt-ma-bayt)."""
++    pr, op1, op2 = _mx_project()
++    op2.sheets[0].is_remnant = True
++    op2.sheets[0].source_remnant_id = 7
++    for op in (op1, op2):
++        on, off = _xml(pr, op), _xml(pr, op, kdt_mebelix="0")
++        assert "mebelix" in on and "mebelix" not in off
++        assert re.sub(r' mebelix_\w+="[^"]*"', "", on) == off
++    # zip ham (etiketkalar va `rests_of`)
++    job = ppfmt.saw_job(pr, op1)
++    job.params["kdt_mebelix"] = "0"
++    names = [n for n, _ in _unzip(_run("kdt_presize_xml", job)[1])]
++    job.params["kdt_mebelix"] = "1"
++    assert [n for n, _ in _unzip(_run("kdt_presize_xml", job)[1])] == names
++
++
++def test_kdt_xml_v2_mebelix_remnant_sheet_and_pieces():
++    from app.services.warehouse import rem_key
++    pr, op1, op2 = _mx_project()
++    pr.mes_order_ref = None
++    op2.sheets[0].is_remnant = True
++    op2.sheets[0].source_remnant_id = 7
++    txt = _xml(pr, op2)
++    assert "mebelix_order" not in txt
++    assert all('mebelix_qoldiq_list="1"' in t for t in re.findall(r"<panel\d+ [^>]*>", txt))
++    # qoldiq: деловой (qoida yo'q) — omborga; raqam — kartadagi Д№
++    rests = re.findall(r'<part code="O\d+" [^>]*type="3"/>', txt1 := _xml(pr, op1))
++    assert rests
++    big = [(m, o) for m in op1.result.maps for o in m.offcuts if o.kind == "remnant" and o.business]
++    assert big
++    for t in rests:
++        no = int(re.search(r'mebelix_remnant_no="(\d+)"', t).group(1))
++        of = next(o for m, o in big if o.number == no)
++        assert 'mebelix_qoldiq="ombor"' in t, t
++    _sorted_attrs(txt1)
++    # «Исп. кол-во»: shu bo'lakning hamma nusxasini mijoz oladi — `mijoz`
++    m, of = next((m, o) for m, o in big if f'mebelix_remnant_no="{o.number}"' in txt1)
++    op1.result.taken_remnants = {rem_key(True, of.length, of.width): sum(
++        mm.copies for mm in op1.result.maps for o in mm.offcuts if o.kind == "remnant" and o.business
++        and rem_key(True, o.length, o.width) == rem_key(True, of.length, of.width))}
++    t = re.search(rf'<part [^>]*mebelix_remnant_no="{of.number}"[^>]*/>', _xml(pr, op1)).group(0)
++    assert 'mebelix_qoldiq="mijoz"' in t
++
++
++def test_kdt_xml_v2_inner_remnant_numbers_follow_merged_strips():
++    """Bir xil ikki polosa (bitta yozuvga birlashadi), har birining oxirida o'z raqamli qoldig'i — raqamlar tartib bilan."""
++    from app.services.ppfmt import SawNode
++
++    def strip(x, rem):
++        return SawNode(x=x, y=5, l=377, w=1820, kind="C", axis="y", children=[
++            SawNode(x=x, y=5, l=377, w=686, kind="P", uid=1),
++            SawNode(x=x, y=694, l=377, w=1131, kind="W", rem=rem)])
++    job = _job([_map([strip(5, 3), strip(385, 7)], rem=False)])
++    xml = next(d for n, d in _unzip(_run("kdt_presize_xml", job)[1]) if n.endswith(".xml")).decode()
++    # O1 — 1-polosa qoldig'i (Д3), O2 — 2-polosaniki (Д7); faylda stek tartibida (O2 oldin) keladi
++    assert sorted(re.findall(r'mebelix_remnant_no="(\d+)" print_code="(O\d+)"', xml)) == [("3", "O1"), ("7", "O2")]
++    assert "mebelix_qoldiq=" not in xml                    # kroy natijasi yo'q — taqdiri noma'lum, yozilmaydi
++
++
+ def test_kdt_xml_v1_kept():
+     name, data = _run("kdt_presize_xml_v1", _job())
+     assert name.endswith(".zip") and _unzip(data)[0][0].endswith(".xml")
+diff --git a/docs/mebelix/postprocessors/kdt-xml.md b/docs/mebelix/postprocessors/kdt-xml.md
+index cb1194a..4bf1069 100644
+--- a/docs/mebelix/postprocessors/kdt-xml.md
++++ b/docs/mebelix/postprocessors/kdt-xml.md
+@@ -110,6 +110,29 @@ Har detal-qator uchun bitta rasm (dona soniga emas). Tarkibi (3161 misolida, ano
+ * to'rt tomonda kromka nomi (`(A)1-19 Sasna` — EL operatsiyasi belgisi + kromka materiali) faqat kromkali tomonlarda; yon tomonlarda o'lcham raqamlari.
+ Rasm o'lchami 464×484, 1 bit. Stanok uni faqat chop etish uchun ishlatadi deb taxmin qilinadi.
+ 
++### 3.6 MebeliX qo'shimcha atributlari (`mebelix_*`, faqat `kdt_presize_xml` — v2)
++KDT o'quvchisi faqat o'zi biladigan atribut nomlarini o'qiydi, qolganlarini e'tiborsiz qoldiradi. Bu atributlarni KDT ichidagi
++o'zimizning plagin o'qiydi (detalni bo'yash, MES detalini topish). Alifbo tartibida yoziladi (qolgan atributlar kabi);
++`<parts>` ro'yxatiga **hech narsa qo'shilmaydi** (qoldiq etiketkalari `rests_of` shu ro'yxatdan olinadi).
++Stanok sozlamasi `kdt_mebelix=0` — o'chiq: fayl avvalgidek bayt-ma-bayt (standart `1`). Teksturali detaldagi `texture="1"`
++alohida sozlama (`kdt_texture`).
++
++| Element | Atribut | Qachon / qiymat |
++|---|---|---|
++| `<panelK>` | `mebelix_order="B-2026-047"` | MES buyurtma raqami: `mes_sent.order_number`, bo'lmasa `mes_order_ref`; bo'sh — yozilmaydi |
++| `<panelK>` | `mebelix_qoldiq_list="1"` | karta ombor qoldig'idan kesilgan (`CutMap.is_remnant`, list `is_remnant` / `source_remnant_id`) |
++| `<part type="1">` | `mebelix_label="<n>"` | MES `.project` ni o'qiganda shu detalga beradigan `label_num` (pastda) |
++| `<part type="1">` | `mebelix_nostandart="1"` | detal nomi «#» bilan tugaydi (MES `custom_part_suffix` standarti) |
++| `<part type="3">` | `mebelix_remnant_no="<n>"` | kartadagi qoldiq raqami (Д№, MES paketidagi `remnant_no`) |
++| `<part type="3">` | `mebelix_qoldiq="ombor"` / `"mijoz"` | hamma nusxasi omborga yoziladi / mijozga beriladi; aralash yoki noma'lum — yozilmaydi |
++
++* `mebelix_label`: MES parseri fayldagi barcha `<operation typeId="CS">` ichidagi `<part id>` stublarini (detallar, list va
++  qoldiq qatorlari) fayl bo'ylab ketma-ket sanaydi — 1-CS operatsiyada `print_code` ga teng, keyingilarida oldingi
++  operatsiyalar stublari qadar katta. Raqam `.project` eksporterining o'zi quradigan daraxtdan olinadi
++  (`project_export.mes_label_nums`), qayta hisoblanmaydi. Operatsiya loyihada bo'lmasa — yozilmaydi.
++* `mebelix_qoldiq`: MES paketi bilan bitta qoida — `warehouse.offcut_fate` (foiz qoidasi / texnolog tanlovi, qoida yo'q
++  bo'lsa деловой; «Исп. кол-во» va foiz bo'yicha mijozga bo'laklar — `mijoz`).
++
+ ## 4. Loyiha → fayl moslashuvi (tekshirilgan misollar)
+ 
+ | Loyiha | XML | Misol (anonim) |
+-- 
+2.55.0.windows.3
+

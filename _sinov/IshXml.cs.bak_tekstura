@@ -1,0 +1,93 @@
+// MebeliX qo'shimcha — KDT ish faylidagi (XML) MebeliX belgilarini o'qish. Faqat o'qiydi.
+// MX kroy `kdt_presize_xml` postprotsessori yozadigan atributlar (KDT ularni e'tiborsiz qoldiradi):
+//   <panelN mebelix_order="B-2026-047" mebelix_qoldiq_list="1" ...>
+//   <part type="1" id=".." texture="1" mebelix_label="114" mebelix_nostandart="1" .../>
+//   <part type="3" id=".." mebelix_qoldiq="ombor|mijoz" mebelix_remnant_no="12" .../>
+// KDT ning `TargetBoard.id` / `LowerLevelCut.id` = shu `<part id>`.
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Xml;
+
+namespace Mebelix.KdtQoshimcha
+{
+    public class XmlDetal
+    {
+        public string Id, Type, PrintCode, Qoldiq, RemnantNo;
+        public int Label;            // MES label_num (mebelix_label); 0 = yo'q
+        public bool Nostandart, Tekstura;
+        public int Panel;            // panelN raqami
+    }
+
+    public class IshXml
+    {
+        public string Fayl = "";
+        public DateTime Vaqt;
+        public readonly Dictionary<string, XmlDetal> Detallar = new Dictionary<string, XmlDetal>();
+        public readonly Dictionary<int, string> Buyurtma = new Dictionary<int, string>();    // panelN -> mebelix_order
+        public readonly HashSet<int> QoldiqList = new HashSet<int>();                         // ombordagi qoldiqdan olingan listlar
+        public string BuyurtmaUmumiy = "";
+
+        static readonly object qulf = new object();
+        static IshXml joriy;
+
+        /// <summary>Fayl o'zgarmagan bo'lsa keshdan beradi. Xato bo'lsa bo'sh obyekt (KDT ishiga ta'sir yo'q).</summary>
+        public static IshXml Ol(string fayl)
+        {
+            lock (qulf)
+            {
+                try
+                {
+                    if (string.IsNullOrEmpty(fayl) || !File.Exists(fayl)) return joriy ?? new IshXml();
+                    var t = File.GetLastWriteTimeUtc(fayl);
+                    if (joriy != null && string.Equals(joriy.Fayl, fayl, StringComparison.OrdinalIgnoreCase) && joriy.Vaqt == t) return joriy;
+                    var x = new IshXml { Fayl = fayl, Vaqt = t };
+                    x.Oqi();
+                    joriy = x;
+                    return x;
+                }
+                catch (Exception e) { Jurnal.Yoz("Ish XML o'qilmadi (" + fayl + "): " + e.Message); return joriy ?? new IshXml(); }
+            }
+        }
+
+        void Oqi()
+        {
+            var d = new XmlDocument();
+            d.Load(Fayl);
+            var root = d.DocumentElement;
+            if (root == null) return;
+            foreach (XmlNode n in root.ChildNodes)
+            {
+                var p = n as XmlElement;
+                if (p == null || !p.Name.StartsWith("panel")) continue;
+                int no; int.TryParse(p.Name.Substring(5), out no);
+                string b = p.GetAttribute("mebelix_order");
+                if (b.Length > 0) { Buyurtma[no] = b; if (BuyurtmaUmumiy.Length == 0) BuyurtmaUmumiy = b; }
+                if (p.GetAttribute("mebelix_qoldiq_list") == "1") QoldiqList.Add(no);
+                foreach (XmlElement e in p.GetElementsByTagName("part"))
+                {
+                    var x = new XmlDetal
+                    {
+                        Id = e.GetAttribute("id"), Type = e.GetAttribute("type"), PrintCode = e.GetAttribute("print_code"),
+                        Qoldiq = e.GetAttribute("mebelix_qoldiq"), RemnantNo = e.GetAttribute("mebelix_remnant_no"),
+                        Nostandart = e.GetAttribute("mebelix_nostandart") == "1",
+                        Tekstura = e.HasAttribute("texture") && e.GetAttribute("texture").Trim() != "0",
+                        Panel = no,
+                    };
+                    int.TryParse(e.GetAttribute("mebelix_label"), out x.Label);
+                    if (x.Id.Length > 0) Detallar[x.Id] = x;
+                }
+            }
+        }
+
+        /// <summary>Fayl MebeliX tizimidan (MX kroy / MES): buyurtma yoki MES label belgisi bor.</summary>
+        public bool MesFayli { get { return BuyurtmaUmumiy.Length > 0 || Detallar.Values.Any(d => d.Label > 0); } }
+
+        public XmlDetal Detal(string id)
+        {
+            XmlDetal x;
+            return id != null && Detallar.TryGetValue(id, out x) ? x : null;
+        }
+    }
+}

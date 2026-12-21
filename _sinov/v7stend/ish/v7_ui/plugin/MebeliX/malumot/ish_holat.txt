@@ -1,0 +1,5 @@
+seq=2
+xesh=9e8d418038cc39e35f4e99d5c68553b5
+yub_kun=2026-12-18
+yub_qator=2
+yub_seq=2

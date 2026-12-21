@@ -1,0 +1,312 @@
+diff --git a/backend/app/api/routes/bridge_agents.py b/backend/app/api/routes/bridge_agents.py
+index 3953c92b..099da6db 100644
+--- a/backend/app/api/routes/bridge_agents.py
++++ b/backend/app/api/routes/bridge_agents.py
+@@ -34,7 +34,8 @@
+ from app.core.utils.rate_limit import rate_limiter
+ from app.core.ws import ws_manager
+ from app.crud import crud_bridge_agents, crud_machines, log_action
+-from app.models import AndonEvent, BridgeAgent, Machine, Post
++from app.models import AndonEvent, BridgeAgent, Machine, Order, Part, PartInstance, Post
++from app.models.enums import OrderStatus
+ from app.schemas.bridge_agents import (
+     AgentRelease,
+     AndonEventIn,
+@@ -48,6 +49,9 @@
+     BridgePairResponse,
+     BridgeScanRequest,
+     KalSet,
++    KdtPart,
++    KdtPartInstance,
++    KdtPartsRead,
+ )
+ from app.schemas.common import Message
+ from app.schemas.terminal import ScanResult
+@@ -646,7 +650,7 @@ async def bridge_scan(
+     # o'qilardi, ya'ni takroriy `client_event_id` poygasida stanok skani 500 ga aylanib
+     # logga ham tushmasdi.
+     machine_id, post_id = machine.id, post.id
+-    agent_name, agent_id = agent.name, agent.id
++    agent_name, agent_id, agent_can_print = agent.name, agent.id, agent.can_print
+     # Terminal bilan AYNAN bir xil qoida: `active_session` langar smenani beradi va
+     # egasining nofaol emasligini ham tekshiradi. Ilgari bu yerda `crew[0]` to'g'ridan
+     # olinardi — nofaol hodim langar bo'lsa terminal skanni rad etib, stanok skani
+@@ -701,16 +705,203 @@ async def bridge_scan(
+             )
+         raise scan_error(exc.code, exc.message) from None
+ 
+-    result = await finalize_scan(db, outcome, source=f" (stanok, {agent.name})", agent_id=agent.id)
++    # AVTOMATIK ARRA (KDT): stanok yorliq chop etish buyrug'ini MebeliX'ga beradi
++    # (`print_label`). CHEK = BOSQICH qoidasi terminal bilan bir xil: skan yozildi —
++    # chek shu agentning printeriga chiqadi. `duplicate` (agent navbatidan takroriy
++    # yuborish) chekni QAYTA chiqarmaydi: u birinchi yuborishda navbatga tushgan.
++    # Nusxaning cheki allaqachon chiqqan bo'lsa (terminaldan yoki oldingi kesishda)
++    # skan baribir yoziladi, faqat ikkinchi qog'oz chiqmaydi — `_claim_label` qoidasi.
++    label_queued = False
++    instance_id, qr_text = outcome.instance.id, outcome.instance.qr_text
++    if body.print_label and not outcome.duplicate and agent_can_print:
++        claimed = (
++            await db.execute(
++                update(PartInstance)
++                .where(PartInstance.id == instance_id, PartInstance.label_printed_at.is_(None))
++                .values(label_printed_at=datetime.now(UTC), label_post_id=post_id)
++                .returning(PartInstance.id)
++            )
++        ).first()
++        if claimed is not None:
++            from app.core.utils import queue
++
++            # Navbatga qo'yish COMMIT'DAN OLDIN (terminal.py bilan bir xil sabab):
++            # Redis uzilsa `label_printed_at` yozilmay qoladi, katak qulflanmaydi.
++            # `queue.enqueue` — joriy obunachi (tenant) bilan; `pool.enqueue_job` uni yo'qotardi.
++            if queue.pool is not None:
++                await queue.enqueue("print_label", instance_id, agent_id)
++                label_queued = True
++            log_action(
++                db,
++                module="print",
++                action="label_sent",
++                entity_type="part_instance",
++                entity_id=instance_id,
++                message=f"Chek chop etishga yuborildi (stanok, {agent_name}): {qr_text}",
++                meta={"agent_id": agent_id},
++            )
++
++    result = await finalize_scan(db, outcome, source=f" (stanok, {agent_name})", agent_id=agent_id)
+     # Stanok skaneri skani — SMENA EGASINING faolligi. Busiz server uchun yagona dalil
+     # brauzerning pingi edi, u esa WS orqali kelgan `scan.recorded` ga bog'liq: WS uzilsa
+     # ishlab turgan odam «harakatsiz» bo'lib qolardi (2026-10-28, Prisadka — ikki smena
+     # skan oqimining o'rtasida yopilgan). Endi skanning o'zi faollik.
+     if session_user_id is not None:
+         await touch_activity(rate_limiter.client, session_user_id)
++    if label_queued:
++        await ws_manager.publish("label.printed", {"instance_id": instance_id, "qr_text": qr_text})
+     return result
+ 
+ 
++# AVTOMATIK ARRA (KDT) — detal ma'lumoti. KDT ish faylini GibLab o'zi eksport qiladi
++# ("{loyiha} {material}.xml") va har tayyor detalda `print_code` bor — u GibLab yorliq
++# raqami, ya'ni `Part.label_num`. Stanokdagi panel shu endpoint bilan: (1) har detalning
++# tekstura qulfini (`txt`) oladi — KDT faylida bu belgi YO'Q, ekranda faqat material
++# nomidan taxmin qilinardi; (2) KDT detalni kesganda qaysi nusxaning chekini chiqarishni
++# biladi (`next_qr` -> `POST /scan` + `print_label=true`, chek qoidasi o'sha yerda).
++_KDT_BOSHQA_BELGI = re.compile(r"[\s_]+")
++
++
++def _kdt_norm(s: str) -> str:
++    """Solishtirish uchun: kichik harf, `_` va ketma-ket bo'shliq -> bitta bo'shliq."""
++    return _KDT_BOSHQA_BELGI.sub(" ", s).strip().lower()
++
++
++@router.get("/kdt-parts", response_model=KdtPartsRead, operation_id="bridge_kdt_parts")
++async def bridge_kdt_parts(
++    db: SessionDep,
++    file: str,
++    order: str | None = None,
++    authorization: str = Header(default=""),
++) -> KdtPartsRead:
++    """KDT ish fayli nomi bo'yicha MebeliX buyurtmasi va uning detallari (`print_code` bilan).
++
++    `file` — KDT import qilgan fayl nomi yoki to'liq yo'li (`...\\4502 Mirkomil ldsp astana
++    tekistura.xml`). Buyurtma `project_name` fayl nomining BOSHI bilan solishtiriladi (eng
++    uzun mos nom; tenglikda eng oxirgi yuklangan). Qolgan qism — material: u detallarning
++    `material_name` iga mos kelsa faqat o'shalar qaytariladi, aks holda hammasi
++    (`material_matched=false`). Bekor qilingan va o'chirilgan buyurtmalar qidirilmaydi.
++
++    `order` — buyurtma raqami (`B-2026-047`). MX kroy KDT fayliga uni `mebelix_order` qilib
++    yozadi; berilsa buyurtma fayl nomi bilan EMAS, aynan raqam bilan topiladi (loyiha nomi
++    kirilda bo'lsa fayl nomi lotinga o'giriladi va nom bo'yicha moslik yiqiladi). Material
++    filtri baribir fayl nomidan olinadi.
++    """
++    await _agent_by_token(db, authorization)
++    stem = re.split(r"[\\/]", file.strip())[-1]
++    stem = re.sub(r"\.xml$", "", stem, flags=re.IGNORECASE)
++    fayl = _kdt_norm(stem)
++    if not fayl:
++        raise HTTPException(status_code=422, detail="Fayl nomi bo'sh.")
++
++    buyurtmalar = (
++        await db.execute(
++            select(Order).where(
++                Order.is_deleted == False,  # noqa: E712
++                Order.status != OrderStatus.CANCELLED,
++                Order.project_name.is_not(None),
++            )
++        )
++    ).scalars()
++    tanlangan: Order | None = None
++    raqam = (order or "").strip()
++    if raqam:
++        tanlangan = (
++            await db.execute(
++                select(Order).where(
++                    Order.is_deleted == False,  # noqa: E712
++                    Order.status != OrderStatus.CANCELLED,
++                    Order.number == raqam,
++                )
++            )
++        ).scalar_one_or_none()
++        if tanlangan is None:
++            raise NotFoundException(f"«{raqam}» buyurtmasi topilmadi (yoki bekor qilingan).")
++    for o in [] if raqam else buyurtmalar:
++        nom = _kdt_norm(o.project_name or "")
++        if not nom or not (fayl == nom or fayl.startswith(nom + " ")):
++            continue
++        if tanlangan is None:
++            tanlangan = o
++            continue
++        oldingi = _kdt_norm(tanlangan.project_name or "")
++        if len(nom) > len(oldingi) or (
++            len(nom) == len(oldingi)
++            and (o.project_loaded_at or o.created_at) > (tanlangan.project_loaded_at or tanlangan.created_at)
++        ):
++            tanlangan = o
++    if tanlangan is None:
++        raise NotFoundException(
++            f"«{stem}» fayliga mos buyurtma topilmadi (loyiha nomi fayl nomining boshi bo'lishi kerak)."
++        )
++
++    nom = _kdt_norm(tanlangan.project_name or "")
++    material = fayl[len(nom) :].strip() if nom and fayl.startswith(nom) else ""
++    detallar = list(
++        (
++            await db.execute(
++                select(Part)
++                .where(
++                    Part.order_id == tanlangan.id,
++                    Part.is_deleted == False,  # noqa: E712
++                    Part.label_num.is_not(None),
++                )
++                .order_by(Part.label_num, Part.id)
++            )
++        ).scalars()
++    )
++    mos = [p for p in detallar if material and _kdt_norm(p.material_name or "") == material]
++    if mos:
++        detallar = mos
++
++    nusxalar: dict[int, list[PartInstance]] = {}
++    if detallar:
++        for n in (
++            await db.execute(
++                select(PartInstance)
++                .where(
++                    PartInstance.part_id.in_([p.id for p in detallar]),
++                    PartInstance.is_deleted == False,  # noqa: E712
++                )
++                .order_by(PartInstance.instance_no)
++            )
++        ).scalars():
++            nusxalar.setdefault(n.part_id, []).append(n)
++
++    natija: list[KdtPart] = []
++    for p in detallar:
++        ns = nusxalar.get(p.id, [])
++        natija.append(
++            KdtPart(
++                print_code=p.label_num or 0,
++                part_id=p.id,
++                code=p.code,
++                name=p.name,
++                material=p.material_name,
++                length=p.length,
++                width=p.width,
++                thickness=p.thickness,
++                texture=p.txt,
++                count=p.count,
++                next_qr=next((n.qr_text for n in ns if n.label_printed_at is None), None),
++                instances=[
++                    KdtPartInstance(
++                        qr_text=n.qr_text, instance_no=n.instance_no, printed=n.label_printed_at is not None
++                    )
++                    for n in ns
++                ],
++            )
++        )
++    return KdtPartsRead(
++        order_id=tanlangan.id,
++        order_number=tanlangan.number,
++        project_name=tanlangan.project_name or "",
++        material=material,
++        material_matched=bool(mos),
++        parts=natija,
++    )
++
++
+ # Agent exe tarqatish (2026-08-27, flashka o'rniga). 2026-08-02 da yuklab olish
+ # endpointi olib tashlangan edi — sababi diskda ESKI exe qolib adashtirishi.
+ # Endi manba yagona: CI har deploy'da windows-runner'da exe qurib version.json
+diff --git a/backend/app/schemas/bridge_agents.py b/backend/app/schemas/bridge_agents.py
+index f7c56fca..414a8e60 100644
+--- a/backend/app/schemas/bridge_agents.py
++++ b/backend/app/schemas/bridge_agents.py
+@@ -45,6 +45,10 @@ class BridgeAgentUpdate(BaseModel):
+ class BridgeScanRequest(BaseModel):
+     qr_text: Annotated[str, Field(min_length=3, max_length=120)]
+     client_event_id: Annotated[str, Field(min_length=8, max_length=64)]
++    #: Avtomatik arra (KDT): stanok detalni kesib "yorliq chop et" deganda skan
++    #: bilan birga MebeliX cheki ham SHU agentning printeriga chiqsin. Odatdagi
++    #: skan-forvard (skaner) buni yubormaydi — default False.
++    print_label: bool = False
+ 
+ 
+ class BridgePairRequest(BaseModel):
+@@ -144,3 +148,44 @@ class AndonPushResult(BaseModel):
+     skipped: int  # buzuq — yozilmadi
+     #: Kromka uchun kutilayotgan kalibrlash buyrug'i (eski agent bu maydonni e'tiborsiz qoldiradi)
+     kal_set: KalSet | None = None
++
++
++class KdtPartInstance(BaseModel):
++    qr_text: str
++    instance_no: int
++    #: Chek allaqachon chiqarilganmi (`label_printed_at` bor)
++    printed: bool
++
++
++class KdtPart(BaseModel):
++    """KDT ish faylidagi bitta tayyor detal (`<part print_code="N">`) — MebeliX'dagi mosi.
++
++    `print_code` = GibLab yorliq raqami = `Part.label_num` (KDT XML'ni GibLab o'zi
++    eksport qiladi, raqam kesish xaritasidagi bilan bir)."""
++
++    print_code: int
++    part_id: int
++    code: str
++    name: str
++    material: str | None
++    length: float | None
++    width: float | None
++    thickness: float | None
++    #: Tekstura qulfi (`.project` dagi `txt="true"`): tola detal UZUNLIGI (`length`) bo'ylab
++    texture: bool
++    count: int
++    #: Chek hali chiqmagan birinchi nusxa QR'i — KDT detalni kesganda shu QR
++    #: `POST /bridge-agents/scan` ga `print_label=true` bilan yuboriladi. Hammasi chiqqan bo'lsa null.
++    next_qr: str | None
++    instances: list[KdtPartInstance]
++
++
++class KdtPartsRead(BaseModel):
++    order_id: int
++    order_number: str
++    project_name: str
++    #: Fayl nomidan loyiha nomi olib tashlangandan keyin qolgan qism (GibLab KDT eksporti: "{loyiha} {material}.xml")
++    material: str
++    #: true = material bo'yicha filtr qo'llandi; false = mos material topilmadi, buyurtmaning barcha detallari
++    material_matched: bool
++    parts: list[KdtPart]
+diff --git a/docs/03-backend-api.md b/docs/03-backend-api.md
+index ac456a0c..848cce4f 100644
+--- a/docs/03-backend-api.md
++++ b/docs/03-backend-api.md
+@@ -818,7 +818,8 @@ Router `/api/v1/bridge-agents` prefiksi bilan **himoyasiz** ulanadi (`/pair` cha
+ | POST | `/api/v1/bridge-agents/andon` | Agent tokeni (`Authorization: Bearer`) | **Andon — stanok signal ustuni** (agent v1.5.0+): agent Pico'dan USB orqali olgan hodisalarni partiyalab yuboradi (`AndonPush`: `events` ≤500 xom lug'at + ixtiyoriy `current` — jonli holat). Ish markazi agentning bog'lanishidan olinadi (bog'lanmagan — 409). Har hodisa ALOHIDA tekshiriladi (`AndonEventIn`: `type` — prisadka `state`/`cycle`; kromka `olchov`/`uskuna`/`tezlik`/`ogoh`/`avariya_toxtash`/`boot`/`tiqilish` (v1.16: detallar birga o'tgan, o'lchov chiqmagan); rover `rover` (Pico o'lchab tugatgan davr — asl turi `payload.rover_type`: POWER_ON, SPINDLE_IDLE, AUTO_SHUTDOWN ...) va o'sha `uskuna`, `session`, `seq`, `ts`...), buzug'i sanab o'tkaziladi — bitta buzuq hodisa butun partiyani 422 bilan rad etib agent navbatini abadiy to'sib qo'ymasin. `andon_event` ga `INSERT ... ON CONFLICT (machine_id, session, seq) DO NOTHING` — agent qayta yuborgani jimgina tashlanadi. `andon_event.kind` — `VARCHAR(20)` (migratsiya `a1c4e7b20d95`, 2026-09-27): 10 belgida `avariya_toxtash` (15 belgi) INSERT'da yiqilib butun partiya 500 qaytarardi va agent navbatidagi o'sha stansiyaning keyingi hodisalari serverga yetmay qolardi. `ts` bo'lmasa yoki 5 daqiqadan ko'p kelajakda bo'lsa server vaqti. `current` Redis `mes:andon:live:{machine_id}` ga TTL 90 s bilan yoziladi; holat yoki boshlanish vaqti o'zgarganda WS `andon.state` (`machine_id` nishonli). Javob `AndonPushResult`: `accepted`/`duplicates`/`skipped` — 200 da agent partiyani navbatdan o'chiradi; `kal_set` (`{id, line}` yoki null) — shu stanok uchun Pico javobini kutayotgan kalibrlash buyrug'i (docs/12 §4.20): partiyadagi `kal` hodisalari uni tasdiqlasa (`confirmed_at`) yoki 10 daqiqa o'tsa — berilmaydi. Agent 1.12.0+ `line` ni Pico'ga yozadi, eskisi maydonni e'tiborsiz qoldiradi. HTTP, `/ws/bridge` emas — `/logs` bilan bir xil sabab (ack mantiqi) |
+ | POST | `/api/v1/bridge-agents/logs` | Agent tokeni (`Authorization: Bearer`) | Agent o'z log satrlarini yuboradi (`BridgeLogPush`: `lines`, ≤200 satr). Redis `mes:agent:log:{agent_id}` ro'yxatida saqlanadi — oxirgi `AGENT_LOG_KEEP = 200` satr, TTL 7 kun. Tsexdagi kompyuterga masofadan kirish yo'q, shuning uchun diagnostika shu yo'l bilan chiqadi |
+ | GET | `/api/v1/bridge-agents/{id}/logs` | `AdminUser` | O'sha agentning oxirgi log satrlari (eng yangisi birinchi), `list[str]`. Agent topilmasa 404 |
+-| POST | `/api/v1/bridge-agents/scan` | Agent tokeni (`Authorization: Bearer`) | **Muvaffaqiyatli skan smena EGASINING faolligini ham yangilaydi** (`touch_activity(session.user_id)`, 2026-10-28): busiz server uchun yagona dalil brauzerning pingi edi va WS uzilganda ishlab turgan odam «harakatsiz» bo'lib chiqarilardi. Skan-forvard: stanok skaneri o'qigan QR agent orqali MES'ga yoziladi — agentga bog'langan ish markazining AKTIV sessiyasi nomidan (`record_scan_at` + `finalize_scan`, odatdagi skan yo'li); ish markazi bog'lanmagan / sessiya yo'q — 409; sessiya terminal bilan AYNAN bir xil `active_session` qoidasidan o'tadi — langar smena egasi nofaol bo'lsa ham 409 (smenaning MUDDATI esa yo'q); rad etilgan skan ham `log_rejected_scan` bilan `scan`/`rejected` audit logga tushadi, javob `ScanResult`. **STANOK FORVARDI QOROVULI (2026-09-12):** shu nusxa oxirgi 10 soniyada BOSHQA postda skan qilingan bo'lsa forvard yozilmaydi — `E010`, `record_scan_at(from_agent=True)`. Agent o'z kompyuteridagi HAR QANDAY skanni eshitadi, brauzerda esa boshqa postning terminali ochiq bo'lishi mumkin (monoblok ishlamay qolganda tsex shunday qiladi): bitta fizik skan ikki postga tushardi. `E010` da WS `scan.rejected` YUBORILMAYDI — ish to'g'ri bajarilgan, terminal ekraniga yolg'on qizil banner chiqmasin; audit yozuvi qoladi. **QOLDIQ (`ATX-`) va QADOQ (`PK-`) QR'lari skan yo'liga umuman qo'yilmaydi** — 422 `{code: "SKIP", message: "Bu QR detal skani emas — terminalda skanerlang."}`: ularning o'z oqimi bor (ATX terminal `/scans` da to'liq ma'lumot beradi, PK esa TMO qabulida ishlatiladi), stanok skaneridan o'tsa esa `_QR_RE` dan yiqilib E002 "QR formati buzuq" degan qizil xato berardi. **BEYJIK (UUID) esa jimgina chetlab o'tiladi** (`_BADGE_RE` — yuqoridagi `ATX-`/`PK-` tekshiruvidan KEYIN, ish markazi va sessiya qorovullaridan OLDIN, 422 `{code: "BADGE"}`): operator smena ochish uchun beyjigini skanerlaganda agentning global klaviatura kuzatuvchisi uni ham ilib olardi va odatdagi yo'ldan o'tib E002 bilan rad etilardi — audit shovqini + terminal ekranida QIZIL banner va xato ovozi (prodda 9 marta o'lchandi). Endi log ham, WS xabari ham yo'q; yangi agent (v1.4.4+) buni umuman jo'natmaydi, serverdagi tekshiruv eski agentlar uchun; **BEKOR QILINGAN AGENT DARHOL UZILADI**: `regenerate`/`delete` Redisga `mes:agent:revoked:{id}` bayrog'ini qo'yadi (TTL 10 daq) va `last_seen_at` ni tozalaydi — `/ws/bridge` sikli bayroqni HAR iteratsiyada (~5 s) o'qiydi, panel esa darhol "Uzilgan" ko'rsatadi (ilgari revoke faqat 5 daqiqalik `touch_agent` da sezilardi: bekor qilingan token shu vaqt davomida chek olib chop etaverardi — 295 s repro bilan o'lchangan). `delete` navbatdagi cheklarni ham o'chiradi va nechtasi bekor qilinganini javobda aytadi; `pair` bayroqni tozalaydi. Bir ish markaziga ikkinchi agentni bog'lash 409 |
++| POST | `/api/v1/bridge-agents/scan` | Agent tokeni (`Authorization: Bearer`) | **Muvaffaqiyatli skan smena EGASINING faolligini ham yangilaydi** (`touch_activity(session.user_id)`, 2026-10-28): busiz server uchun yagona dalil brauzerning pingi edi va WS uzilganda ishlab turgan odam «harakatsiz» bo'lib chiqarilardi. Skan-forvard: stanok skaneri o'qigan QR agent orqali MES'ga yoziladi — agentga bog'langan ish markazining AKTIV sessiyasi nomidan (`record_scan_at` + `finalize_scan`, odatdagi skan yo'li); ish markazi bog'lanmagan / sessiya yo'q — 409; sessiya terminal bilan AYNAN bir xil `active_session` qoidasidan o'tadi — langar smena egasi nofaol bo'lsa ham 409 (smenaning MUDDATI esa yo'q); rad etilgan skan ham `log_rejected_scan` bilan `scan`/`rejected` audit logga tushadi, javob `ScanResult`. **STANOK FORVARDI QOROVULI (2026-09-12):** shu nusxa oxirgi 10 soniyada BOSHQA postda skan qilingan bo'lsa forvard yozilmaydi — `E010`, `record_scan_at(from_agent=True)`. Agent o'z kompyuteridagi HAR QANDAY skanni eshitadi, brauzerda esa boshqa postning terminali ochiq bo'lishi mumkin (monoblok ishlamay qolganda tsex shunday qiladi): bitta fizik skan ikki postga tushardi. `E010` da WS `scan.rejected` YUBORILMAYDI — ish to'g'ri bajarilgan, terminal ekraniga yolg'on qizil banner chiqmasin; audit yozuvi qoladi. **QOLDIQ (`ATX-`) va QADOQ (`PK-`) QR'lari skan yo'liga umuman qo'yilmaydi** — 422 `{code: "SKIP", message: "Bu QR detal skani emas — terminalda skanerlang."}`: ularning o'z oqimi bor (ATX terminal `/scans` da to'liq ma'lumot beradi, PK esa TMO qabulida ishlatiladi), stanok skaneridan o'tsa esa `_QR_RE` dan yiqilib E002 "QR formati buzuq" degan qizil xato berardi. **BEYJIK (UUID) esa jimgina chetlab o'tiladi** (`_BADGE_RE` — yuqoridagi `ATX-`/`PK-` tekshiruvidan KEYIN, ish markazi va sessiya qorovullaridan OLDIN, 422 `{code: "BADGE"}`): operator smena ochish uchun beyjigini skanerlaganda agentning global klaviatura kuzatuvchisi uni ham ilib olardi va odatdagi yo'ldan o'tib E002 bilan rad etilardi — audit shovqini + terminal ekranida QIZIL banner va xato ovozi (prodda 9 marta o'lchandi). Endi log ham, WS xabari ham yo'q; yangi agent (v1.4.4+) buni umuman jo'natmaydi, serverdagi tekshiruv eski agentlar uchun; **BEKOR QILINGAN AGENT DARHOL UZILADI**: `regenerate`/`delete` Redisga `mes:agent:revoked:{id}` bayrog'ini qo'yadi (TTL 10 daq) va `last_seen_at` ni tozalaydi — `/ws/bridge` sikli bayroqni HAR iteratsiyada (~5 s) o'qiydi, panel esa darhol "Uzilgan" ko'rsatadi (ilgari revoke faqat 5 daqiqalik `touch_agent` da sezilardi: bekor qilingan token shu vaqt davomida chek olib chop etaverardi — 295 s repro bilan o'lchangan). `delete` navbatdagi cheklarni ham o'chiradi va nechtasi bekor qilinganini javobda aytadi; `pair` bayroqni tozalaydi. Bir ish markaziga ikkinchi agentni bog'lash 409; **`print_label: true` (avtomatik arra — KDT, 2026-12-13):** skan yozilsa (va `duplicate` bo'lmasa, agentda `can_print` bo'lsa) nusxaning cheki SHU agentning printeriga navbatga qo'yiladi (`print_label` arq taski, `label_printed_at` + `label_post_id` atomik — `_claim_label` bilan bir xil "bir nusxa — bir chek" qoidasi; chek allaqachon chiqqan bo'lsa skan yoziladi, qog'oz qayta chiqmaydi), `print`/`label_sent` audit va `label.printed` WS hodisasi chiqadi — ARRA xaritasi jonli yangilanadi. Odatdagi skaner forvardi bu maydonni yubormaydi (default `false`). **STANOK FORVARDI QOROVULI (2026-09-12):** shu nusxa oxirgi 10 soniyada BOSHQA postda skan qilingan bo'lsa forvard yozilmaydi — `E010`, `record_scan_at(from_agent=True)`. Agent o'z kompyuteridagi HAR QANDAY skanni eshitadi, brauzerda esa boshqa postning terminali ochiq bo'lishi mumkin (monoblok ishlamay qolganda tsex shunday qiladi): bitta fizik skan ikki postga tushardi. `E010` da WS `scan.rejected` YUBORILMAYDI — ish to'g'ri bajarilgan, terminal ekraniga yolg'on qizil banner chiqmasin; audit yozuvi qoladi. **QOLDIQ (`ATX-`) va QADOQ (`PK-`) QR'lari skan yo'liga umuman qo'yilmaydi** — 422 `{code: "SKIP", message: "Bu QR detal skani emas — terminalda skanerlang."}`: ularning o'z oqimi bor (ATX terminal `/scans` da to'liq ma'lumot beradi, PK esa TMO qabulida ishlatiladi), stanok skaneridan o'tsa esa `_QR_RE` dan yiqilib E002 "QR formati buzuq" degan qizil xato berardi. **BEYJIK (UUID) esa jimgina chetlab o'tiladi** (`_BADGE_RE` — yuqoridagi `ATX-`/`PK-` tekshiruvidan KEYIN, ish markazi va sessiya qorovullaridan OLDIN, 422 `{code: "BADGE"}`): operator smena ochish uchun beyjigini skanerlaganda agentning global klaviatura kuzatuvchisi uni ham ilib olardi va odatdagi yo'ldan o'tib E002 bilan rad etilardi — audit shovqini + terminal ekranida QIZIL banner va xato ovozi (prodda 9 marta o'lchandi). Endi log ham, WS xabari ham yo'q; yangi agent (v1.4.4+) buni umuman jo'natmaydi, serverdagi tekshiruv eski agentlar uchun; **BEKOR QILINGAN AGENT DARHOL UZILADI**: `regenerate`/`delete` Redisga `mes:agent:revoked:{id}` bayrog'ini qo'yadi (TTL 10 daq) va `last_seen_at` ni tozalaydi — `/ws/bridge` sikli bayroqni HAR iteratsiyada (~5 s) o'qiydi, panel esa darhol "Uzilgan" ko'rsatadi (ilgari revoke faqat 5 daqiqalik `touch_agent` da sezilardi: bekor qilingan token shu vaqt davomida chek olib chop etaverardi — 295 s repro bilan o'lchangan). `delete` navbatdagi cheklarni ham o'chiradi va nechtasi bekor qilinganini javobda aytadi; `pair` bayroqni tozalaydi. Bir ish markaziga ikkinchi agentni bog'lash 409 |
++| GET | `/api/v1/bridge-agents/kdt-parts?file=[&order=]` | Agent tokeni (`Authorization: Bearer`) | AVTOMATIK ARRA (KDT): KDT ish fayli nomi (GibLab eksporti `{loyiha} {material}.xml`, yo'l bilan ham bo'ladi) bo'yicha buyurtma va detallar (`KdtPartsRead`). Buyurtma — `project_name` fayl nomining BOSHI bo'lgani (`_` = bo'shliq, katta-kichik harf farqsiz; bir nechtasi mos kelsa eng uzun nom, tenglikda eng oxirgi yuklangan; `CANCELLED` va o'chirilgan qidirilmaydi), topilmasa 404. Qolgan qism material: `Part.material_name` ga mos detallar qaytariladi, mosi bo'lmasa buyurtmaning `label_num` li hamma detali (`material_matched=false`). Har detal: `print_code` (= `Part.label_num` = KDT XML `<part print_code>`), `texture` (`Part.txt` — tekstura qulfi, tola `length` bo'ylab; KDT faylida bu belgi yo'q), o'lchamlar, `instances` (`qr_text`, `instance_no`, `printed`) va `next_qr` — cheki hali chiqmagan birinchi nusxa: stanok paneli KDT detalni kesganda shu QR'ni `/scan` ga `print_label=true` bilan yuboradi. Faqat o'qiydi, audit yozmaydi. `order` (ixtiyoriy) — buyurtma raqami (`B-2026-047`; MX kroy KDT fayliga `mebelix_order` qilib yozadi): berilsa buyurtma fayl nomi bilan emas, aniq raqam bilan topiladi (kirill loyiha nomi lotinlashganda ham), topilmasa 404 |
+ 
+ **Ulanish kodi** (`new_pair_code()` — ochiq nom: chek qurilmalari ham AYNAN shu generator va `PAIR_TTL` dan foydalanadi, quyida `terminal_devices.py`): `_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"` — I/L/O/0/1 yo'q, telefonda aytganda adashtirmaydi. 31 belgi × 8 uzunlik (`_CODE_LEN = 8`) = 31⁸ ≈ 8.5·10¹¹ kombinatsiya, 15 daqiqalik oynada brute-force amalda imkonsiz.
+ 

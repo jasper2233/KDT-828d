@@ -1,0 +1,11 @@
+================= v6_asl  (KDT papkasi: LanguageSet.dll, MachineryClient.Common.dll, PanelSaw.Base.dll; plugin\: Mebelix.KdtQoshimcha.dll)
+xotiradagi PanelSaw.Base: Location=''
+KDT LoadPlugins dan keyin _callback = PanelSaw.Base.ProcessCallbackManager+EmptyCallback
+V6: PanelSaw.Base: Location=''
+V6: Plugin yuklandi: 48 tur
+V6: XATO: Plagin turi topilmadi
+YAKUN: _callback = null
+Jarayondagi PanelSaw.Base nusxalari: '' | 'C:\Users\user\AppData\Local\Temp\claude\s\422806426472\scratchpad\v7stend\ish\v6_asl\PanelSaw.Base.dll'
+(stend: oyna yopilmoqda)
+(stend: Ishla tugadi)
+

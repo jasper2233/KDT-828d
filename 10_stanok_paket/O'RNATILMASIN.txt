@@ -1,0 +1,2 @@
+ESKIRGAN (V3). O'RNATILMAYDI: KDT ning exe.config faylini almashtiradi va KDT yopilib qolgan.
+O'rnatiladigan paket: 11_stanok_paket_v7

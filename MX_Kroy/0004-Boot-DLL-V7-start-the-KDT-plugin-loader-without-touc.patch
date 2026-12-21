@@ -1,0 +1,258 @@
+From e32978f44a14cdb0e06d688becc7948354dd8fbe Mon Sep 17 00:00:00 2001
+From: MebeliX Build <build@mebelix.local>
+Date: Thu, 17 Dec 2026 12:03:21 +0500
+Subject: [PATCH] Boot DLL V7: start the KDT plugin loader without touching KDT
+ files
+
+DllMain only queues a background job. The job checks that the process is
+MachineryClientElectronicSaw.exe, then loads MebeliX\Mebelix.Yuklovchi.dll
+next to this DLL and calls Mebelix.Yuklovchi.Kirish.Boshla(). All loading
+logic lives in the C# loader, which was verified on the test stand.
+
+This branch only builds the boot DLL; MX Kroy master and the server are
+unchanged.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01HtEjZx3muombXQhqWn5JHM
+---
+ boot.cpp | 196 ++++++++++++-------------------------------------------
+ 1 file changed, 41 insertions(+), 155 deletions(-)
+
+diff --git a/boot.cpp b/boot.cpp
+index 2b79f7d..3884353 100644
+--- a/boot.cpp
++++ b/boot.cpp
+@@ -1,189 +1,75 @@
+-// boot.cpp - C++/CLI mixed-mode DLL for KDT MebeliX plugin
+-// Build: vcvarsall.bat x86 && cl /clr /LD /EHa boot.cpp /Fe0_MebelixBoot.dll
++// 0_MebelixBoot.dll (V7) — MebeliX qo'shimchasini KDT jarayonida ishga tushiruvchi (MebeliX mulki).
++// C++/CLI mixed-mode, x86. Build: cl /clr /LD /EHa /W3 boot.cpp /Fe0_MebelixBoot.dll
+ //
+-// KDT exe is packed: PanelSaw.Base loaded from embedded data into "Neither" context.
+-// ProcessCallbackManager.LoadPlugins() scans plugin\*.dll via Assembly.LoadFrom.
+-// Plugin can't match IProcessCallback because disk PanelSaw.Base is a different copy.
+-//
+-// Solution: This mixed-mode DLL has a native DllMain that fires when Assembly.LoadFrom
+-// calls LoadLibrary. DllMain queues a worker thread that (after KDT initializes):
+-// 1. Registers AssemblyResolve handler returning already-loaded assemblies
+-// 2. Loads the plugin from byte[] so references resolve via handler
+-// 3. Finds ProcessCallbackManager instance and sets _callback via reflection
+-
++// KDT o'zi plugin\*.dll ni Assembly.LoadFrom qiladi -> mixed-mode DLL uchun CLR LoadLibrary chaqiradi -> DllMain.
++// DllMain (loader lock ichida) hech qanday managed kod ishlatmaydi: faqat fon ishini navbatga qo'yadi.
++// Fon ishi: jarayon KDT (MachineryClientElectronicSaw.exe) ekanini tekshiradi — boshqa dasturda (masalan DLL ni
++// ko'zdan kechirayotgan vositada) hech narsa qilmaydi; so'ng shu DLL yonidagi MebeliX\Mebelix.Yuklovchi.dll ni
++// yuklab, Mebelix.Yuklovchi.Kirish.Boshla() ni chaqiradi. Barcha mantiq C# yuklovchida (u stendda sinalgan).
++// KDT fayllariga tegilmaydi.
+ #include <windows.h>
+ 
+ void CallManagedBoot();
+ 
+ #pragma managed(push, off)
++static bool KdtJarayonimi() {
++    wchar_t yol[MAX_PATH * 2];
++    DWORD n = GetModuleFileNameW(NULL, yol, MAX_PATH * 2);
++    if (n == 0 || n >= MAX_PATH * 2) return false;
++    const wchar_t* nom = yol;
++    for (const wchar_t* p = yol; *p; ++p) if (*p == L'\\' || *p == L'/') nom = p + 1;
++    return lstrcmpiW(nom, L"MachineryClientElectronicSaw.exe") == 0;
++}
+ 
+-static DWORD WINAPI WorkerThread(LPVOID param) {
+-    Sleep(3000);
+-    __try {
+-        CallManagedBoot();
+-    } __except (EXCEPTION_EXECUTE_HANDLER) {
+-    }
++static DWORD WINAPI WorkerThread(LPVOID) {
++    if (!KdtJarayonimi()) return 0;
++    Sleep(1000);        // KDT ning LoadPlugins tsikli o'z ishini tugatsin
++    __try { CallManagedBoot(); } __except (EXCEPTION_EXECUTE_HANDLER) {}
+     return 0;
+ }
+ 
+ extern "C" BOOL WINAPI DllMain(HINSTANCE hinstDLL, DWORD fdwReason, LPVOID lpvReserved) {
+     if (fdwReason == DLL_PROCESS_ATTACH) {
+         DisableThreadLibraryCalls(hinstDLL);
+-        QueueUserWorkItem(WorkerThread, NULL, 0);
++        QueueUserWorkItem(WorkerThread, NULL, WT_EXECUTELONGFUNCTION);
+     }
+     return TRUE;
+ }
+-
+ #pragma managed(pop)
+ 
+ #using <mscorlib.dll>
+-#using <System.dll>
+-#using <System.Windows.Forms.dll>
+ 
+ using namespace System;
+-using namespace System::Reflection;
+-using namespace System::Threading;
+ using namespace System::IO;
+-using namespace System::Windows::Forms;
++using namespace System::Reflection;
+ 
+ ref class Boot {
+-public:
+-    static void WriteLog(String^ msg) {
++    static void Yoz(String^ s) {
+         try {
+-            String^ logDir = "D:\\MachineryClientElectronicSaw\\Log\\MebeliX";
+-            Directory::CreateDirectory(logDir);
+-            String^ logFile = Path::Combine(logDir,
+-                DateTime::Now.ToString("yyyy-MM-dd") + ".log");
+-            File::AppendAllText(logFile,
+-                DateTime::Now.ToString("HH:mm:ss.fff") + " : " + msg + "\r\n");
+-        }
+-        catch (...) {}
+-    }
+-
+-    static Assembly^ OnResolve(Object^ sender, ResolveEventArgs^ args) {
+-        String^ name = (gcnew AssemblyName(args->Name))->Name;
+-        for each (Assembly ^ a in AppDomain::CurrentDomain->GetAssemblies()) {
+-            if (String::Equals(a->GetName()->Name, name, StringComparison::OrdinalIgnoreCase))
+-                return a;
+-        }
+-        return nullptr;
+-    }
+-
+-    static Object^ SearchFields(Object^ obj, Type^ targetType, int depth) {
+-        if (depth <= 0 || obj == nullptr) return nullptr;
+-        Type^ objType = obj->GetType();
+-        for each (FieldInfo ^ fi in objType->GetFields(
+-            BindingFlags::Instance | BindingFlags::NonPublic | BindingFlags::Public)) {
+-            try {
+-                Object^ val = fi->GetValue(obj);
+-                if (val == nullptr) continue;
+-                if (targetType->IsInstanceOfType(val)) return val;
+-                if (depth > 1 && fi->FieldType->IsClass &&
+-                    !fi->FieldType->IsPrimitive && !fi->FieldType->IsEnum &&
+-                    fi->FieldType != String::typeid) {
+-                    Object^ found = SearchFields(val, targetType, depth - 1);
+-                    if (found != nullptr) return found;
+-                }
+-            }
+-            catch (...) {}
+-        }
+-        return nullptr;
+-    }
+-
+-    static Object^ FindPcmInstance(Type^ pcmType) {
+-        for each (Assembly ^ asm_ in AppDomain::CurrentDomain->GetAssemblies()) {
+-            array<Type^>^ types;
+-            try { types = asm_->GetTypes(); }
+-            catch (...) { continue; }
+-            for each (Type ^ t in types) {
+-                array<FieldInfo^>^ fields;
+-                try {
+-                    fields = t->GetFields(
+-                        BindingFlags::Static | BindingFlags::NonPublic | BindingFlags::Public);
+-                }
+-                catch (...) { continue; }
+-                for each (FieldInfo ^ fi in fields) {
+-                    try {
+-                        Object^ val = fi->GetValue(nullptr);
+-                        if (val != nullptr && pcmType->IsInstanceOfType(val))
+-                            return val;
+-                    }
+-                    catch (...) {}
+-                }
+-            }
+-        }
+-        for (int i = 0; i < Application::OpenForms->Count; i++) {
+-            Object^ found = SearchFields(Application::OpenForms[i], pcmType, 4);
+-            if (found != nullptr) return found;
++            String^ papka = Path::Combine(AppDomain::CurrentDomain->BaseDirectory, "Log\\MebeliX");
++            Directory::CreateDirectory(papka);
++            File::AppendAllText(Path::Combine(papka, "yuklovchi_" + DateTime::Now.ToString("yyyy-MM-dd") + ".log"),
++                DateTime::Now.ToString("HH:mm:ss.fff") + "  " + s + "\r\n");
+         }
+-        return nullptr;
++        catch (Exception^) {}
+     }
+ 
++public:
+     static void Run() {
+         try {
+-            WriteLog("Boot V6 boshlandi");
+-
+-            AppDomain::CurrentDomain->AssemblyResolve +=
+-                gcnew ResolveEventHandler(&Boot::OnResolve);
+-            WriteLog("AssemblyResolve handler qo'yildi");
+-
+-            Assembly^ panelSaw = nullptr;
+-            for each (Assembly ^ a in AppDomain::CurrentDomain->GetAssemblies()) {
+-                if (a->GetName()->Name == "PanelSaw.Base") { panelSaw = a; break; }
+-            }
+-            if (panelSaw == nullptr) { WriteLog("XATO: PanelSaw.Base topilmadi"); return; }
+-            WriteLog("PanelSaw.Base: " + panelSaw->FullName);
+-
+-            Type^ ipcType = panelSaw->GetType("PanelSaw.Base.IProcessCallback");
+-            if (ipcType == nullptr) { WriteLog("XATO: IProcessCallback yo'q"); return; }
+-
+-            Type^ pcmType = panelSaw->GetType("PanelSaw.Base.ProcessCallbackManager");
+-            if (pcmType == nullptr) { WriteLog("XATO: ProcessCallbackManager yo'q"); return; }
+-
+-            FieldInfo^ callbackField = nullptr;
+-            for each (FieldInfo ^ fi in pcmType->GetFields(
+-                BindingFlags::NonPublic | BindingFlags::Instance)) {
+-                if (ipcType->IsAssignableFrom(fi->FieldType)) {
+-                    callbackField = fi;
+-                    break;
+-                }
+-            }
+-            if (callbackField == nullptr) { WriteLog("XATO: callback field topilmadi"); return; }
+-            WriteLog("Callback field: " + callbackField->Name);
+-
+-            Object^ pcmInstance = FindPcmInstance(pcmType);
+-            if (pcmInstance == nullptr) { WriteLog("XATO: PCM instance topilmadi"); return; }
+-            WriteLog("PCM instance topildi");
+-
+-            String^ pluginPath = "D:\\MachineryClientElectronicSaw\\plugin\\Mebelix.KdtQoshimcha.dll";
+-            if (!File::Exists(pluginPath)) { WriteLog("XATO: plugin DLL topilmadi"); return; }
+-
+-            array<Byte>^ bytes = File::ReadAllBytes(pluginPath);
+-            Assembly^ pluginAsm = Assembly::Load(bytes);
+-            WriteLog("Plugin yuklandi: " + pluginAsm->GetTypes()->Length + " tur");
+-
+-            Type^ plaginType = nullptr;
+-            for each (Type ^ t in pluginAsm->GetTypes()) {
+-                if (ipcType->IsAssignableFrom(t) && !t->IsInterface && !t->IsAbstract) {
+-                    plaginType = t;
+-                    break;
+-                }
+-            }
+-            if (plaginType == nullptr) { WriteLog("XATO: Plagin turi topilmadi"); return; }
+-            WriteLog("Plagin turi: " + plaginType->FullName);
+-
+-            Object^ plagin = Activator::CreateInstance(plaginType);
+-            WriteLog("Plagin yaratildi");
+-
+-            callbackField->SetValue(pcmInstance, plagin);
+-            WriteLog("MUVAFFAQIYAT: _callback o'rnatildi — MebeliX plagin faol!");
+-        }
+-        catch (Exception^ ex) {
+-            WriteLog("XATO: " + ex->ToString());
++            String^ men = Assembly::GetExecutingAssembly()->Location;
++            String^ papka = String::IsNullOrEmpty(men)
++                ? Path::Combine(AppDomain::CurrentDomain->BaseDirectory, "plugin")
++                : Path::GetDirectoryName(men);
++            String^ yol = Path::Combine(papka, "MebeliX\\Mebelix.Yuklovchi.dll");
++            Yoz("Boot V7 (KDT jarayoni). Yuklovchi: " + yol);
++            if (!File::Exists(yol)) { Yoz("Boot XATO: yuklovchi topilmadi"); return; }
++            Assembly^ a = Assembly::LoadFrom(yol);
++            Type^ t = a->GetType("Mebelix.Yuklovchi.Kirish", true);
++            t->GetMethod("Boshla", Type::EmptyTypes)->Invoke(nullptr, nullptr);
+         }
++        catch (Exception^ x) { Yoz("Boot XATO: " + x->ToString()); }
+     }
+ };
+ 
+-void CallManagedBoot() {
+-    Boot::Run();
+-}
++void CallManagedBoot() { Boot::Run(); }
+-- 
+2.55.0.windows.3
+

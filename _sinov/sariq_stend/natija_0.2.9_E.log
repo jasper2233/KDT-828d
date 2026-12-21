@@ -1,0 +1,15 @@
+11:17:42.256 Ssenariy E, plagin Mebelix.KdtQoshimcha.Plagin 0.2.9.0
+11:17:42.327 1308 list 0: 16 detal; sariq detal id 1048 (880x116), ikkinchisi 1028
+11:17:42.514 Mes.Faol = True
+11:17:45.320 SARIQ: 1028,1048
+11:17:46.762 == sariqdan keyin: MES navbati 0 [], stanok cheki (PNG) 0
+11:17:46.762    jurnal sariq: detal_id 1048, label 52, fayl 1308 Diyor LDSP Djekson tyomniy.xml, sariq_soni 2
+11:17:46.762    jurnal sariq: detal_id 1028, label 6, fayl 1308 Diyor LDSP Djekson tyomniy.xml, sariq_soni 2
+11:17:46.762 NATIJA sariqdan keyin navbat=0 png=0 sariq=2 detal=0 detal_skan=
+11:17:47.440 YASHIL: OnFinishedProductCut(1048,1028)
+11:17:50.256 == yashildan keyin: MES navbati 2 [1308 Diyor LDSP Djekson tyomniy.xml#label52, 1308 Diyor LDSP Djekson tyomniy.xml#label6], stanok cheki (PNG) 0
+11:17:50.259    jurnal sariq: detal_id 1048, label 52, fayl 1308 Diyor LDSP Djekson tyomniy.xml, sariq_soni 2
+11:17:50.260    jurnal sariq: detal_id 1028, label 6, fayl 1308 Diyor LDSP Djekson tyomniy.xml, sariq_soni 2
+11:17:50.260    jurnal detal: detal_id 1048, label 52, fayl 1308 Diyor LDSP Djekson tyomniy.xml, skan True, chek -
+11:17:50.260    jurnal detal: detal_id 1028, label 6, fayl 1308 Diyor LDSP Djekson tyomniy.xml, skan True, chek -
+11:17:50.260 NATIJA yashildan keyin navbat=2 png=0 sariq=2 detal=2 detal_skan=True/True

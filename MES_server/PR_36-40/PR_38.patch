@@ -1,0 +1,985 @@
+diff --git a/backend/app/api/routes/bridge_agents.py b/backend/app/api/routes/bridge_agents.py
+index 8ad8bfe7..d0b5a1f1 100644
+--- a/backend/app/api/routes/bridge_agents.py
++++ b/backend/app/api/routes/bridge_agents.py
+@@ -17,6 +17,7 @@
+ import re
+ import secrets
+ from datetime import UTC, datetime, timedelta
++from decimal import Decimal
+ from pathlib import Path
+ from typing import Any
+ 
+@@ -29,7 +30,7 @@
+ 
+ from app.api.deps import AdminUser, SessionDep, client_ip
+ from app.api.routes.login import _audit_auth, _terminal_user
+-from app.core.config import settings
++from app.core.config import TASHKENT_TZ, settings
+ from app.core.exceptions import DuplicateValueException, NotFoundException
+ from app.core.tenancy import tkey
+ from app.core.utils.rate_limit import RateLimit, rate_limiter
+@@ -57,9 +58,18 @@
+     BridgeSessionEnd,
+     BridgeSessionStart,
+     KalSet,
++    KdtLabelReprint,
++    KdtLabelReprintResult,
+     KdtPart,
+     KdtPartInstance,
+     KdtPartsRead,
++    KdtStatsPush,
++    KdtStatsResult,
++    SawBlade,
++    SawDay,
++    SawReset,
++    SawResetResult,
++    SawState,
+ )
+ from app.schemas.common import Message
+ from app.schemas.terminal import ScanResult
+@@ -1203,6 +1213,240 @@ async def bridge_end_session(
+     return out
+ 
+ 
++# --- KDT plagini: chekni qayta chiqarish (docs/09 «KDT arrasi: qayta chek») ---
++# Stanokda monoblok YO'Q — chek tugasa, buzilsa yoki detal qayta kesilsa operator chekni
++# plagindan qayta chiqaradi. Bu BOSQICH EMAS: skan yozilmaydi, hisoblagichlar o'zgarmaydi,
++# faqat qog'oz chiqadi va audit logga sabab bilan yoziladi.
++
++_REPRINT_SABAB = {
++    "chek_tugadi": "chek tugadi",
++    "chek_buzildi": "chek buzildi",
++    "xato_kesildi": "detal xato kesildi",
++    "boshqa": "boshqa",
++}
++
++
++@router.post("/labels/reprint", response_model=KdtLabelReprintResult, operation_id="bridge_label_reprint")
++async def bridge_label_reprint(
++    db: SessionDep, body: KdtLabelReprint, authorization: str = Header(default="")
++) -> KdtLabelReprintResult:
++    """Nusxa chekini SHU agentning printeriga qayta chiqaradi (`label_printed_at` dan qat'i nazar).
++
++    Shartlar: nusxa bor, o'chirilmagan va buyurtmasi JARAYONDA (`production`). Smena SHART EMAS —
++    qayta chek ish bosqichi emas va chekiz qolgan detal tsexda adashadi; kim chiqargani agent
++    nomi va (bo'lsa) arrachi bilan audit logga yoziladi. `label_printed_at` saqlanadi (bo'sh bo'lsa
++    yoziladi). `xato_kesildi` brak QAYDI EMAS: brak terminalda skan tasmasidan belgilanadi."""
++    agent, machine, post = await _agent_machine(db, authorization)
++    agent_id, agent_name, machine_name, post_id = agent.id, agent.name, machine.name, post.id
++    if not agent.can_print:
++        raise HTTPException(status_code=422, detail="Bu agent printersiz (chek chiqarmaydi) — admin panelda yoqing.")
++    qr = body.qr_text.strip()
++    rows = (
++        await db.execute(
++            select(PartInstance, Order)
++            .join(Order, Order.id == PartInstance.order_id)
++            .where(
++                PartInstance.qr_text == qr,
++                PartInstance.is_deleted == False,  # noqa: E712
++                Order.is_deleted == False,  # noqa: E712
++            )
++        )
++    ).all()
++    if not rows:
++        raise NotFoundException("Bu chek hech bir buyurtmada topilmadi — QR ni tekshiring.")
++    live = [(n, o) for n, o in rows if o.status == OrderStatus.PRODUCTION]
++    if not live:
++        raise HTTPException(status_code=422, detail="Buyurtma jarayonda emas — chek qayta chiqarilmaydi.")
++    if len(live) > 1:
++        raise HTTPException(status_code=422, detail="Bu QR bir nechta buyurtmada uchradi — menejerga murojaat qiling.")
++    instance, order = live[0]
++    instance_id, qr_text, order_number = instance.id, instance.qr_text, order.number
++
++    from app.core.utils import queue
++
++    if queue.pool is None:
++        raise HTTPException(status_code=503, detail="Chop etish navbati ishlamayapti — keyinroq urinib ko'ring.")
++    anchor = crew_anchor(await crew_sessions(db, machine.id))
++    employee_id = anchor.employee_id if anchor is not None else None
++    # Avval chiqmagan bo'lsa — endi chiqdi (katak xaritada «chiqarilgan» bo'lsin); bor bo'lsa tegilmaydi
++    await db.execute(
++        update(PartInstance)
++        .where(PartInstance.id == instance_id, PartInstance.label_printed_at.is_(None))
++        .values(label_printed_at=datetime.now(UTC), label_post_id=post_id)
++    )
++    # Navbatga COMMIT'DAN OLDIN (`bridge_scan` bilan bir xil sabab)
++    await queue.enqueue("print_label", instance_id, agent_id)
++    sabab = _REPRINT_SABAB[body.sabab]
++    log_action(
++        db,
++        module="print",
++        action="label_reprinted",
++        employee_id=employee_id,
++        entity_type="part_instance",
++        entity_id=instance_id,
++        message=f"Chek qayta chiqarildi (stanok, {agent_name}): {qr_text} — {sabab}"
++        + (f": {body.izoh}" if body.izoh else ""),
++        meta={
++            "agent_id": agent_id,
++            "machine_id": machine.id,
++            "sabab": body.sabab,
++            "izoh": body.izoh or None,
++            "order": order_number,
++        },
++    )
++    await db.commit()
++    await ws_manager.publish(
++        "label.reprinted",
++        {"instance_id": instance_id, "qr_text": qr_text, "sabab": body.sabab, "machine_id": machine.id},
++        machine_id=machine.id,
++    )
++    await ws_manager.publish("label.printed", {"instance_id": instance_id, "qr_text": qr_text})
++    return KdtLabelReprintResult(
++        ok=True, qr_text=qr_text, message=f"Chek {machine_name} printeriga yuborildi: {qr_text}"
++    )
++
++
++# --- KDT plagini: arra statistikasi va tig'lar (docs/09 «KDT arrasi: statistika va tig'lar») ---
++
++#: Plagin soati noto'g'ri bo'lsa kelajak vaqti yozilmasin (`/andon` dagi bilan bir xil)
++_SAW_CLOCK_SKEW = timedelta(minutes=5)
++#: Shu oraliqda takror kelgan «almashtirildi» — plaginning qayta yuborishi (unda client_event_id yo'q)
++_SAW_RESET_DEDUP = timedelta(minutes=2)
++
++
++async def _arra_machine(db: SessionDep, authorization: str) -> tuple[BridgeAgent, Machine, Post]:
++    agent, machine, post = await _agent_machine(db, authorization)
++    if post.code != PostCode.ARRA:
++        # 422 (409 emas): plagin 409 ni qayta yuboradi, bu esa sozlama tuzalmaguncha o'zgarmaydi
++        raise HTTPException(status_code=422, detail="Arra statistikasi faqat ARRA ish markazida yuritiladi.")
++    return agent, machine, post
++
++
++async def _saw_state(db: SessionDep, machine: Machine) -> SawState:
++    h = await arra_tig.holat(db, machine)
++    podrezka_limit = await arra_tig.podrezka_limit_m(db)
++    podrezka_m = float(machine.tig_podrezka_m or 0)
++    almash = await arra_tig.oxirgi_almashtirish(db, machine.id)
++    bugun = await arra_tig.bugungi_stat(db, machine.id)
++    return SawState(
++        machine_id=machine.id,
++        machine_name=machine.name,
++        asosiy=SawBlade(
++            metr=float(h["metr"]),
++            limit_m=int(h["limit_m"]),
++            foiz=h["foiz"],
++            chegaraga_yetdi=arra_tig.chegaraga_yetdi(machine, int(h["limit_m"])),
++            almashtirilgan_at=almash[arra_tig.BLADE_ASOSIY],
++        ),
++        podrezka=SawBlade(
++            metr=round(podrezka_m, 1),
++            limit_m=podrezka_limit,
++            foiz=arra_tig.foiz(podrezka_m, podrezka_limit),
++            chegaraga_yetdi=podrezka_limit > 0 and podrezka_m >= podrezka_limit,
++            almashtirilgan_at=almash[arra_tig.BLADE_PODREZKA],
++        ),
++        bloklangan=bool(h["bloklangan"]),
++        imtiyoz=bool(h["imtiyoz"]),
++        imtiyoz_order=h["imtiyoz_order"],
++        bugun=SawDay(
++            asosiy_m=float(bugun["asosiy_m"]),
++            podrezka_m=float(bugun["podrezka_m"]),
++            ish_soniya=int(bugun["ish_soniya"]),
++            kesish_soniya=int(bugun["kesish_soniya"]),
++        ),
++        oxirgi_stat_at=machine.saw_stat_at,
++    )
++
++
++@router.post("/kdt-stats", response_model=KdtStatsResult, operation_id="bridge_kdt_stats")
++async def bridge_kdt_stats(
++    db: SessionDep, body: KdtStatsPush, authorization: str = Header(default="")
++) -> KdtStatsResult:
++    """KDT arrasi statistikasi: oldingi yuborishdan beri DELTA (tig' metrlari, ish vaqti).
++
++    Stanokdagi HAR kesim sanaladi — MES ga tegishli bo'lmagan ish ham. Asosiy tig' hisobi
++    `Machine.tig_metr` ga (E013 bilan bir xil chegara va imtiyoz), podrezka —
++    `Machine.tig_podrezka_m` ga qo'shiladi. Birinchi statistikadan keyin shu stanokda tig' hisobi
++    kesish xaritasidan EMAS, faqat shu yerdan yuradi. `client_event_id` takrori — `accepted=false`,
++    hisob o'zgarmaydi (200: plagin navbatdan o'chirsin). OEE holat oraliqlari `/andon` dan."""
++    agent, machine, _post = await _arra_machine(db, authorization)
++    agent_id = agent.id
++    now = datetime.now(UTC)
++    vaqt = body.vaqt if body.vaqt.tzinfo is not None else body.vaqt.replace(tzinfo=TASHKENT_TZ)
++    if vaqt > now + _SAW_CLOCK_SKEW:
++        vaqt = now
++    accepted, yangi_blok = await arra_tig.kdt_stat(
++        db,
++        machine,
++        agent_id=agent_id,
++        client_event_id=body.client_event_id,
++        happened_at=vaqt,
++        asosiy_m=Decimal(str(round(body.asosiy_m, 2))),
++        podrezka_m=Decimal(str(round(body.podrezka_m, 2))),
++        ish_soniya=body.ish_soniya,
++        kesish_soniya=body.kesish_soniya,
++        holat=body.holat,
++    )
++    machine_id = machine.id
++    await db.commit()
++    if yangi_blok:
++        # Terminal/admin paneli qizil oynani darhol ko'rsin (`machines.replace_arra_tig` dagi hodisa)
++        await ws_manager.publish("arra.tig", {"machine_id": machine_id, "bloklangan": True}, machine_id=machine_id)
++    state = await _saw_state(db, machine)
++    await db.commit()
++    return KdtStatsResult(accepted=accepted, state=state)
++
++
++@router.get("/kdt-stats/state", response_model=SawState, operation_id="bridge_kdt_stats_state")
++async def bridge_kdt_stats_state(db: SessionDep, authorization: str = Header(default="")) -> SawState:
++    """KDT arrasining joriy tig' hisoblari, chegaralari va bugungi yig'ma. Hech narsa yozmaydi."""
++    _agent, machine, _post = await _arra_machine(db, authorization)
++    out = await _saw_state(db, machine)
++    await db.commit()
++    return out
++
++
++@router.post("/saw-reset", response_model=SawResetResult, operation_id="bridge_saw_reset")
++async def bridge_saw_reset(
++    db: SessionDep, body: SawReset, request: Request, authorization: str = Header(default="")
++) -> SawResetResult:
++    """Stanokda tig' almashtirildi: hisob nolga tushadi, eski qiymat `arra_tig` tarixiga
++    (`blade` bilan) yoziladi. Asosiy tig'da — admin tugmasi bilan AYNAN bir xil: E013 to'sig'i,
++    imtiyoz va rejali to'xtash yopiladi.
++
++    Smena SHART EMAS (plagin buni fonda yuboradi va 409 ni qayta-qayta yuborardi); ochiq arrachi
++    bo'lsa u qayd etuvchi sifatida yoziladi. Shu tig' oxirgi 2 daqiqada almashtirilgan bo'lsa —
++    takror deb qaraladi (`recorded=false`)."""
++    agent, machine, _post = await _arra_machine(db, authorization)
++    agent_id, agent_name, machine_id = agent.id, agent.name, machine.id
++    now = datetime.now(UTC)
++    oxirgi = (await arra_tig.oxirgi_almashtirish(db, machine_id))[body.blade]
++    recorded = oxirgi is None or now - oxirgi > _SAW_RESET_DEDUP
++    if recorded:
++        anchor = crew_anchor(await crew_sessions(db, machine_id))
++        employee_id = anchor.employee_id if anchor is not None else None
++        eski = float(machine.tig_metr if body.blade == arra_tig.BLADE_ASOSIY else machine.tig_podrezka_m or 0)
++        await arra_tig.almashtirildi(db, machine, None, body.izoh or None, blade=body.blade, employee_id=employee_id)
++        nom = "Arra tig'i" if body.blade == arra_tig.BLADE_ASOSIY else "Podrezka tig'i"
++        log_action(
++            db,
++            module="machine",
++            action="arra_tig",
++            employee_id=employee_id,
++            entity_type="machine",
++            entity_id=machine_id,
++            message=f"{nom} almashtirildi (KDT plagini, {agent_name}): {eski:.0f} m — {machine.name}",
++            meta={"agent_id": agent_id, "blade": body.blade, "metr": eski, "izoh": body.izoh or None},
++            ip=client_ip(request),
++        )
++    await db.commit()
++    if recorded and body.blade == arra_tig.BLADE_ASOSIY:
++        await ws_manager.publish("arra.tig", {"machine_id": machine_id, "bloklangan": False}, machine_id=machine_id)
++    state = await _saw_state(db, machine)
++    await db.commit()
++    return SawResetResult(recorded=recorded, state=state)
++
++
+ # Agent exe tarqatish (2026-08-27, flashka o'rniga). 2026-08-02 da yuklab olish
+ # endpointi olib tashlangan edi — sababi diskda ESKI exe qolib adashtirishi.
+ # Endi manba yagona: CI har deploy'da windows-runner'da exe qurib version.json
+diff --git a/backend/app/api/routes/machines.py b/backend/app/api/routes/machines.py
+index 16221461..9e33ea57 100644
+--- a/backend/app/api/routes/machines.py
++++ b/backend/app/api/routes/machines.py
+@@ -376,7 +376,12 @@ async def _tig_holat(db: SessionDep, machine: Machine) -> ArraTigHolat:
+             await db.execute(
+                 select(ArraTig, User.name)
+                 .outerjoin(User, User.id == ArraTig.user_id)
+-                .where(ArraTig.machine_id == machine.id, ArraTig.is_deleted == False)  # noqa: E712
++                .where(
++                    ArraTig.machine_id == machine.id,
++                    # Podrezka (KDT kichik tig'i) tarixi alohida — bu oyna asosiy tig' haqida
++                    ArraTig.blade == arra_tig.BLADE_ASOSIY,
++                    ArraTig.is_deleted == False,  # noqa: E712
++                )
+                 .order_by(ArraTig.almashtirildi_at.desc())
+                 .limit(_TIG_TARIX_N)
+             )
+diff --git a/backend/app/migrations/versions/a7d3e5b19c42_kdt_saw_stats.py b/backend/app/migrations/versions/a7d3e5b19c42_kdt_saw_stats.py
+new file mode 100644
+index 00000000..21cd31a2
+--- /dev/null
++++ b/backend/app/migrations/versions/a7d3e5b19c42_kdt_saw_stats.py
+@@ -0,0 +1,68 @@
++"""KDT arrasi: statistika bo'laklari, podrezka tig'i hisobi va tig' turi tarixda
++
++`machine_saw_stat` — plagin ~60 s da yuboradigan delta (tig' metrlari, ish vaqti), takror
++`(machine_id, client_event_id)` bo'yicha tashlanadi. `machine.tig_podrezka_m` — kichik tig'
++hisobi, `machine.saw_stat_at` — oxirgi statistika (NULL emas = tig' hisobi stanokdan yuradi).
++`arra_tig.blade` — qaysi tig' almashtirildi (eski qatorlar `asosiy`), `arra_tig.employee_id` —
++stanokda qayd etgan hodim.
++
++Revision ID: a7d3e5b19c42
++Revises: c4e9a7d21f60
++Create Date: 2026-12-16
++
++"""
++
++from collections.abc import Sequence
++from typing import Union
++
++import sqlalchemy as sa
++from alembic import op
++
++# revision identifiers, used by Alembic.
++revision: str = "a7d3e5b19c42"
++down_revision: Union[str, None] = "c4e9a7d21f60"
++branch_labels: Union[str, Sequence[str], None] = None
++depends_on: Union[str, Sequence[str], None] = None
++
++
++def upgrade() -> None:
++    op.add_column("machine", sa.Column("tig_podrezka_m", sa.Numeric(12, 1), server_default="0", nullable=False))
++    op.add_column("machine", sa.Column("saw_stat_at", sa.DateTime(timezone=True), nullable=True))
++    op.add_column("arra_tig", sa.Column("blade", sa.String(length=10), server_default="asosiy", nullable=False))
++    op.add_column("arra_tig", sa.Column("employee_id", sa.Integer(), nullable=True))
++    op.create_foreign_key("fk_arra_tig_employee", "arra_tig", "employee", ["employee_id"], ["id"])
++    op.create_table(
++        "machine_saw_stat",
++        sa.Column("machine_id", sa.Integer(), nullable=False),
++        sa.Column("agent_id", sa.Integer(), nullable=True),
++        sa.Column("client_event_id", sa.String(length=64), nullable=False),
++        sa.Column("happened_at", sa.DateTime(timezone=True), nullable=False),
++        sa.Column("asosiy_m", sa.Numeric(10, 2), nullable=False),
++        sa.Column("podrezka_m", sa.Numeric(10, 2), nullable=False),
++        sa.Column("ish_soniya", sa.Integer(), nullable=False),
++        sa.Column("kesish_soniya", sa.Integer(), nullable=True),
++        sa.Column("holat", sa.String(length=16), nullable=True),
++        sa.Column("id", sa.Integer(), autoincrement=True, nullable=False),
++        sa.Column(
++            "created_at", sa.DateTime(timezone=True), server_default=sa.text("current_timestamp(0)"), nullable=False
++        ),
++        sa.Column("updated_at", sa.DateTime(timezone=True), nullable=True),
++        sa.Column("deleted_at", sa.DateTime(timezone=True), nullable=True),
++        sa.Column("is_deleted", sa.Boolean(), nullable=False),
++        sa.ForeignKeyConstraint(["machine_id"], ["machine.id"]),
++        sa.ForeignKeyConstraint(["agent_id"], ["bridge_agent.id"]),
++        sa.PrimaryKeyConstraint("id"),
++    )
++    op.create_index("ux_machine_saw_stat_event", "machine_saw_stat", ["machine_id", "client_event_id"], unique=True)
++    op.create_index("ix_machine_saw_stat_machine_at", "machine_saw_stat", ["machine_id", "happened_at"])
++
++
++def downgrade() -> None:
++    op.drop_index("ix_machine_saw_stat_machine_at", table_name="machine_saw_stat")
++    op.drop_index("ux_machine_saw_stat_event", table_name="machine_saw_stat")
++    op.drop_table("machine_saw_stat")
++    op.drop_constraint("fk_arra_tig_employee", "arra_tig", type_="foreignkey")
++    op.drop_column("arra_tig", "employee_id")
++    op.drop_column("arra_tig", "blade")
++    op.drop_column("machine", "saw_stat_at")
++    op.drop_column("machine", "tig_podrezka_m")
+diff --git a/backend/app/models/__init__.py b/backend/app/models/__init__.py
+index fc6542ea..31e9909f 100644
+--- a/backend/app/models/__init__.py
++++ b/backend/app/models/__init__.py
+@@ -7,7 +7,7 @@
+ from app.modules.tannarx.models import AsbobStavka, IshHaqiQator, IshHaqiVedomost, IshStavka, StanokNarx
+ 
+ from .andon import AndonEvent
+-from .arra import ArraKesim, ArraTig
++from .arra import ArraKesim, ArraTig, MachineSawStat
+ from .attendance import AttendanceEvent
+ from .audit import AuditLog
+ from .bridge_agent import BridgeAgent
+@@ -84,6 +84,7 @@
+     "KromkaKalibSession",
+     "KromkaMeasurement",
+     "Machine",
++    "MachineSawStat",
+     "Order",
+     "OrderFile",
+     "Organization",
+diff --git a/backend/app/models/arra.py b/backend/app/models/arra.py
+index acb86c10..c5a8daf3 100644
+--- a/backend/app/models/arra.py
++++ b/backend/app/models/arra.py
+@@ -55,3 +55,47 @@ class ArraTig(BaseModel):
+     #: O'sha paytdagi chegara — tarixda «qanchada almashtirildi» ko'rinsin
+     limit_m: Mapped[int] = mapped_column(default=0, kw_only=True)
+     izoh: Mapped[str | None] = mapped_column(String(200), default=None, kw_only=True)
++    #: Qaysi tig' (`asosiy` — katta arra, `podrezka` — kichik podrezka arrasi). KDT avtomatik
++    #: arrasida ikkalasi bor va resurslari farqli (podrezka 2-3 barobar tez yeyiladi, docs/09).
++    #: Eski qatorlar — `asosiy` (server_default).
++    blade: Mapped[str] = mapped_column(String(10), default="asosiy", server_default="asosiy", kw_only=True)
++    #: Almashtirishni stanokda qayd etgan hodim (KDT plagini: brigadaning `asosiy` a'zosi).
++    #: Admin paneldan belgilanganda null — u yerda `user_id`.
++    employee_id: Mapped[int | None] = mapped_column(ForeignKey("employee.id"), default=None, kw_only=True)
++
++
++class MachineSawStat(BaseModel):
++    """KDT avtomatik arrasining statistika bo'lagi — plagin ~60 s da bir yuboradi (docs/09).
++
++    Har qator — oldingi yuborishdan beri o'sgan DELTA: asosiy va podrezka tig'lari bosib o'tgan
++    kesim yo'li (metr), stanok yoqiq/ishlagan vaqt va sof kesish vaqti. Stanokdagi HAR kesim
++    sanaladi — MES buyurtmasiga tegishli bo'lmagan (KDT'da qo'lda ochilgan) ish ham: tig'
++    baribir yeyiladi, stanok baribir ishlaydi.
++
++    Kunlik yig'ma EMAS, hodisa qatori: hisobot istalgan oraliqda (kun, smena, hodimning smena
++    vaqti bilan kesishma) `happened_at` bo'yicha yig'iladi; daqiqalik qator kuniga ~1 400 ta.
++    Takror yuborish (`client_event_id`) jimgina tashlanadi — plagin oflayn navbatni qayta yuboradi."""
++
++    __tablename__ = "machine_saw_stat"
++
++    __table_args__ = (
++        Index("ux_machine_saw_stat_event", "machine_id", "client_event_id", unique=True),
++        Index("ix_machine_saw_stat_machine_at", "machine_id", "happened_at"),
++    )
++
++    machine_id: Mapped[int] = mapped_column(ForeignKey("machine.id"), kw_only=True)
++    agent_id: Mapped[int | None] = mapped_column(ForeignKey("bridge_agent.id"), default=None, kw_only=True)
++    client_event_id: Mapped[str] = mapped_column(String(64), kw_only=True)
++    #: Bo'lak tugagan payt (plagin soati; kelajakka ketgan bo'lsa server vaqti)
++    happened_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), kw_only=True)
++    #: Asosiy (katta) tig' kesim yo'li, metr
++    asosiy_m: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal(0), kw_only=True)
++    #: Podrezka (kichik) tig' kesim yo'li, metr
++    podrezka_m: Mapped[Decimal] = mapped_column(Numeric(10, 2), default=Decimal(0), kw_only=True)
++    #: Stanok ishlagan (yoqiq, ish rejimida) vaqt, soniya
++    ish_soniya: Mapped[int] = mapped_column(default=0, kw_only=True)
++    #: Sof kesish vaqti (arra kesimda), soniya; plagin bermasa null
++    kesish_soniya: Mapped[int | None] = mapped_column(default=None, kw_only=True)
++    #: Bo'lak oxiridagi holat (`ready` | `processing` | `alarm`) — diagnostika; OEE holat
++    #: oraliqlari `andon_event` dan quriladi (`POST /bridge-agents/andon`), bu yerdan emas
++    holat: Mapped[str | None] = mapped_column(String(16), default=None, kw_only=True)
+diff --git a/backend/app/models/machine.py b/backend/app/models/machine.py
+index 7c753bad..e1d4f15b 100644
+--- a/backend/app/models/machine.py
++++ b/backend/app/models/machine.py
+@@ -1,6 +1,7 @@
++from datetime import datetime
+ from decimal import Decimal
+ 
+-from sqlalchemy import ForeignKey, Index, Numeric, String, text
++from sqlalchemy import DateTime, ForeignKey, Index, Numeric, String, text
+ from sqlalchemy.orm import Mapped, mapped_column
+ 
+ from .base import BaseModel
+@@ -39,3 +40,13 @@ class Machine(BaseModel):
+     #: buyurtmaning skani esa darhol rad etiladi. Ish tugashi bilan qizil to'siq chiqadi.
+     #: «Tig' almashtirildi» da tozalanadi.
+     tig_imtiyoz_order_id: Mapped[int | None] = mapped_column(ForeignKey("order.id"), default=None, kw_only=True)
++    #: ARRA (KDT avtomatik arrasi): joriy PODREZKA (kichik) tig'i qancha metr kesgan (docs/09).
++    #: Faqat stanok plagini yuboradi (`POST /bridge-agents/kdt-stats`); chegarasi —
++    #: `arra_podrezka_limit_m`, oshsa faqat OGOHLANTIRISH (skan bloklanmaydi).
++    tig_podrezka_m: Mapped[Decimal] = mapped_column(
++        Numeric(12, 1), default=Decimal(0), server_default="0", kw_only=True
++    )
++    #: Oxirgi KDT statistikasi kelgan payt. NULL EMAS bo'lsa asosiy tig' hisobi (`tig_metr`)
++    #: STANOKNING O'ZIDAN yuradi — skan orqali kesish xaritasidan hisoblash (`arra_tig.skan`)
++    #: shu stanok uchun to'xtaydi, aks holda bir kesim ikki marta sanalardi.
++    saw_stat_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), default=None, kw_only=True)
+diff --git a/backend/app/schemas/bridge_agents.py b/backend/app/schemas/bridge_agents.py
+index 4b268309..449b3dc9 100644
+--- a/backend/app/schemas/bridge_agents.py
++++ b/backend/app/schemas/bridge_agents.py
+@@ -257,3 +257,97 @@ class BridgeSessionEnd(BaseModel):
+     berilmasa — ish markazidagi BUTUN brigada."""
+ 
+     employee_id: int | None = None
++
++
++# --- KDT plagini: chekni qayta chiqarish, arra statistikasi va tig'lar (docs/09) ---
++
++
++class KdtLabelReprint(BaseModel):
++    """Stanokdan chekni QAYTA chiqarish — ataylab (chek tugadi, buzildi, detal qayta kesildi)."""
++
++    model_config = ConfigDict(str_strip_whitespace=True)
++
++    qr_text: Annotated[str, Field(min_length=3, max_length=120)]
++    sabab: Literal["chek_tugadi", "chek_buzildi", "xato_kesildi", "boshqa"]
++    #: Plagin bo'sh satr ham yuboradi — bo'sh = izohsiz
++    izoh: Annotated[str | None, Field(default=None, max_length=200)]
++
++
++class KdtLabelReprintResult(BaseModel):
++    ok: bool
++    qr_text: str
++    message: str
++
++
++class KdtStatsPush(BaseModel):
++    """Arra statistikasi — OLDINGI yuborishdan beri o'sgan DELTA (plagin ~60 s da bir).
++
++    `client_event_id` bo'yicha idempotent: takror yuborish hisobga qayta qo'shilmaydi.
++    Chegaralar ataylab keng: oflayn to'plangan bo'lak 422 olib yo'qolib ketmasin."""
++
++    asosiy_m: Annotated[float, Field(ge=0, le=50_000)]
++    podrezka_m: Annotated[float, Field(ge=0, le=50_000)]
++    ish_soniya: Annotated[int, Field(ge=0, le=7 * 86_400)]
++    kesish_soniya: Annotated[int | None, Field(default=None, ge=0, le=7 * 86_400)]
++    holat: Literal["ready", "processing", "alarm"] | None = None
++    client_event_id: Annotated[str, Field(min_length=1, max_length=64)]
++    #: Bo'lak tugagan payt (plagin soati, mintaqa bilan). Kelajakka 5 daqiqadan ko'p ketgan
++    #: bo'lsa server vaqti olinadi.
++    vaqt: datetime
++
++
++class SawBlade(BaseModel):
++    """Bitta tig'ning joriy hisobi."""
++
++    metr: float
++    #: 0 — chegara o'chiq (faqat hisob yuradi)
++    limit_m: int
++    foiz: float | None
++    chegaraga_yetdi: bool
++    #: Oxirgi almashtirish (`arra_tig` tarixi); hali almashtirilmagan — null
++    almashtirilgan_at: datetime | None
++
++
++class SawDay(BaseModel):
++    """Bugungi (Toshkent kuni) yig'ma — statistika bo'laklaridan."""
++
++    asosiy_m: float
++    podrezka_m: float
++    ish_soniya: int
++    kesish_soniya: int
++
++
++class SawState(BaseModel):
++    """KDT arrasining tig'lari va bugungi ishi — plagin ekranda ko'rsatadi."""
++
++    machine_id: int
++    machine_name: str
++    asosiy: SawBlade
++    podrezka: SawBlade
++    #: Asosiy tig' resursi tugagan — MES skanlari E013 bilan rad etiladi (podrezka bloklamaydi)
++    bloklangan: bool
++    #: Chegaraga yetilgan, lekin shu buyurtmani tugatishga ruxsat bor (docs/12 §4.27)
++    imtiyoz: bool
++    imtiyoz_order: str | None
++    bugun: SawDay
++    #: Oxirgi statistika kelgan payt; null — bu stanok hali statistika yubormagan
++    oxirgi_stat_at: datetime | None
++
++
++class KdtStatsResult(BaseModel):
++    #: False — bu `client_event_id` avval qabul qilingan (takror), hisob o'zgarmadi
++    accepted: bool
++    state: SawState
++
++
++class SawReset(BaseModel):
++    model_config = ConfigDict(str_strip_whitespace=True)
++
++    blade: Literal["asosiy", "podrezka"]
++    izoh: Annotated[str | None, Field(default=None, max_length=200)]
++
++
++class SawResetResult(BaseModel):
++    #: False — shu tig' oxirgi 2 daqiqada allaqachon almashtirilgan (plagin qayta yuborgan)
++    recorded: bool
++    state: SawState
+diff --git a/backend/app/services/arra_tig.py b/backend/app/services/arra_tig.py
+index 59aea598..b531821e 100644
+--- a/backend/app/services/arra_tig.py
++++ b/backend/app/services/arra_tig.py
+@@ -29,21 +29,24 @@
+ imtiyoz umuman berilmaydi — to'siq o'sha zahoti chiqadi.
+ """
+ 
+-from datetime import UTC, datetime
++from datetime import UTC, datetime, time, timedelta
+ from decimal import Decimal
+ from math import hypot
+ from typing import Any
+ from uuid import uuid4
+ 
+ from sqlalchemy import case, func, select
++from sqlalchemy.dialects.postgresql import insert as pg_insert
+ from sqlalchemy.ext.asyncio import AsyncSession
+ 
++from app.core.config import TASHKENT_TZ
+ from app.models import (
+     ArraKesim,
+     ArraTig,
+     Downtime,
+     DowntimeReason,
+     Machine,
++    MachineSawStat,
+     Order,
+     PartInstance,
+     PartRoute,
+@@ -51,11 +54,15 @@
+     Scan,
+ )
+ from app.models.enums import DowntimeKind, PostCode
+-from app.services.settings_service import ARRA_TIG_LIMIT_M, get_setting
++from app.services.settings_service import ARRA_PODREZKA_LIMIT_M, ARRA_TIG_LIMIT_M, get_setting
+ 
+ #: Bloklangan vaqtning to'xtash sababi. Rejali: tig' almashtirish — xizmat ko'rsatish, nosozlik emas.
+ TIG_SABAB = "Arra tig'ini almashtirish"
+ 
++#: KDT avtomatik arrasining ikki tig'i (`ArraTig.blade`). Oddiy arrada faqat `asosiy`.
++BLADE_ASOSIY = "asosiy"
++BLADE_PODREZKA = "podrezka"
++
+ 
+ def sheet_metres(order: Order, pattern_no: int) -> Decimal:
+     """Bitta listning kesim uzunligi, metr: andozaning gilyotina chiziqlari yig'indisi (mm → m)."""
+@@ -80,6 +87,14 @@ async def limit_m(db: AsyncSession) -> int:
+         return 0
+ 
+ 
++async def podrezka_limit_m(db: AsyncSession) -> int:
++    """Podrezka tig'i chegarasi, metr (`arra_podrezka_limit_m`). 0 — ogohlantirish o'chiq."""
++    try:
++        return max(int(await get_setting(db, ARRA_PODREZKA_LIMIT_M) or 0), 0)
++    except ValueError:
++        return 0
++
++
+ def chegaraga_yetdi(machine: Machine, limit: int) -> bool:
+     """Chegara 0 bo'lsa bloklash yo'q (kalibrlash rejimi)."""
+     return limit > 0 and float(machine.tig_metr or 0) >= limit
+@@ -182,6 +197,12 @@ async def skan(db: AsyncSession, machine_id: int | None, order_id: int, pattern_
+     qoshildi = bitta * (done - row.done)
+     row.done = done
+     machine = await db.get(Machine, machine_id)
++    if machine is not None and machine.saw_stat_at is not None:
++        # KDT avtomatik arrasi: tig' hisobini stanokning O'ZI yuboradi (`kdt_stat`) — MES'ga
++        # tegishli bo'lmagan kesimlar ham. Xaritadan ham qo'shilsa bir kesim ikki marta sanalardi.
++        # `row.done` baribir yangilanadi: plagin o'chirilsa eski listlar birdan qo'shilib ketmasin.
++        await db.flush()
++        return Decimal(0)
+     if machine is not None:
+         oldingi = Decimal(str(machine.tig_metr or 0))
+         machine.tig_metr = oldingi + qoshildi
+@@ -262,9 +283,35 @@ async def toxtashni_boshla(db: AsyncSession, machine: Machine) -> Downtime | Non
+     return row
+ 
+ 
+-async def almashtirildi(db: AsyncSession, machine: Machine, user_id: int | None, izoh: str | None = None) -> ArraTig:
+-    """«Tig' almashtirildi»: tarixga yoziladi, hisob nolga tushadi, rejali to'xtash yopiladi."""
++async def almashtirildi(
++    db: AsyncSession,
++    machine: Machine,
++    user_id: int | None,
++    izoh: str | None = None,
++    *,
++    blade: str = BLADE_ASOSIY,
++    employee_id: int | None = None,
++) -> ArraTig:
++    """«Tig' almashtirildi»: tarixga yoziladi, hisob nolga tushadi, rejali to'xtash yopiladi.
++
++    `blade="podrezka"` — KDT arrasining kichik tig'i: faqat uning hisobi nolga tushadi; bloklash
++    va imtiyoz asosiy tig'ga tegishli, ularga tegilmaydi."""
+     now = datetime.now(UTC)
++    if blade == BLADE_PODREZKA:
++        tarix = ArraTig(
++            machine_id=machine.id,
++            almashtirildi_at=now,
++            user_id=user_id,
++            metr=Decimal(str(machine.tig_podrezka_m or 0)),
++            limit_m=await podrezka_limit_m(db),
++            izoh=(izoh or None),
++            blade=BLADE_PODREZKA,
++            employee_id=employee_id,
++        )
++        db.add(tarix)
++        machine.tig_podrezka_m = Decimal(0)
++        await db.flush()
++        return tarix
+     limit = await limit_m(db)
+     tarix = ArraTig(
+         machine_id=machine.id,
+@@ -273,6 +320,8 @@ async def almashtirildi(db: AsyncSession, machine: Machine, user_id: int | None,
+         metr=Decimal(str(machine.tig_metr or 0)),
+         limit_m=limit,
+         izoh=(izoh or None),
++        blade=BLADE_ASOSIY,
++        employee_id=employee_id,
+     )
+     db.add(tarix)
+     machine.tig_metr = Decimal(0)
+@@ -303,3 +352,137 @@ async def holat(db: AsyncSession, machine: Machine) -> dict[str, Any]:
+         "imtiyoz": imtiyoz,
+         "imtiyoz_order": raqam,
+     }
++
++
++# --- KDT avtomatik arrasi: tig' hisobini stanokning O'ZI yuboradi (docs/09 «KDT arrasi») ---
++#
++# Plagin har ~60 s da oldingi yuborishdan beri o'sgan DELTANI yuboradi: asosiy va podrezka tig'i
++# kesim yo'li, ish vaqti. MES buyurtmasiga tegishli bo'lmagan kesim ham sanaladi — tig' baribir
++# yeyiladi. Birinchi statistika kelgach (`Machine.saw_stat_at`) shu stanok uchun xaritadan
++# hisoblash (`skan`) to'xtaydi. Chegara, E013, imtiyoz va rejali to'xtash — AYNAN o'sha qoida.
++
++#: Imtiyoz uchun «arra hozir kesayotgan buyurtma» — shu stanokdagi oxirgi ARRA skanining
++#: buyurtmasi, agar u shuncha vaqt ichida bo'lsa (KDT statistikasida buyurtma yo'q).
++_JORIY_BUYURTMA_OYNA = timedelta(hours=2)
++
++
++async def _joriy_buyurtma(db: AsyncSession, machine_id: int, now: datetime) -> int | None:
++    order_id: int | None = await db.scalar(
++        select(Scan.order_id)
++        .where(
++            Scan.machine_id == machine_id,
++            Scan.is_cancelled == False,  # noqa: E712
++            Scan.is_deleted == False,  # noqa: E712
++            Scan.created_at >= now - _JORIY_BUYURTMA_OYNA,
++        )
++        .order_by(Scan.created_at.desc())
++        .limit(1)
++    )
++    return order_id
++
++
++async def kdt_stat(
++    db: AsyncSession,
++    machine: Machine,
++    *,
++    agent_id: int | None,
++    client_event_id: str,
++    happened_at: datetime,
++    asosiy_m: Decimal,
++    podrezka_m: Decimal,
++    ish_soniya: int,
++    kesish_soniya: int | None,
++    holat: str | None,
++) -> tuple[bool, bool]:
++    """Statistika bo'lagini yozadi va tig' hisoblariga qo'shadi. Qaytadi: (yangi_yozildimi,
++    asosiy tig' AYNAN shu bo'lakda bloklandimi). Takror `client_event_id` — (False, False),
++    hisob qayta qo'shilmaydi. `flush` qiladi, commit chaqiruvchida."""
++    inserted = (
++        await db.execute(
++            pg_insert(MachineSawStat)
++            .values(
++                machine_id=machine.id,
++                agent_id=agent_id,
++                client_event_id=client_event_id,
++                happened_at=happened_at,
++                asosiy_m=asosiy_m,
++                podrezka_m=podrezka_m,
++                ish_soniya=ish_soniya,
++                kesish_soniya=kesish_soniya,
++                holat=holat,
++                is_deleted=False,
++            )
++            .on_conflict_do_nothing(index_elements=["machine_id", "client_event_id"])
++            .returning(MachineSawStat.id)
++        )
++    ).first()
++    if inserted is None:
++        return False, False
++
++    # Qator qulfi: ikki parallel bo'lak (plagin qayta yuborishi) hisobni o'qib-yozishda bir-birini
++    # yo'qotmasin. `refresh` qiymatlarni bazadan qayta o'qiydi — eskirgan nusxaga qo'shilmaydi.
++    await db.refresh(machine, with_for_update=True)
++    now = datetime.now(UTC)
++    limit = await limit_m(db)
++    oldingi_blok = await bloklangan(db, machine, limit)
++    oldingi = Decimal(str(machine.tig_metr or 0))
++    machine.tig_metr = oldingi + asosiy_m
++    machine.tig_podrezka_m = Decimal(str(machine.tig_podrezka_m or 0)) + podrezka_m
++    machine.saw_stat_at = now
++    # Chegara AYNAN shu bo'lakda kesib o'tildi — skandagi bilan bir xil imtiyoz: arra hozir
++    # kesayotgan MES buyurtmasini tugatishga ruxsat (docs/12 §4.27).
++    if limit > 0 and float(oldingi) < limit <= float(machine.tig_metr) and machine.tig_imtiyoz_order_id is None:
++        order_id = await _joriy_buyurtma(db, machine.id, now)
++        if order_id is not None and not await arra_ishi_tugadi(db, order_id):
++            machine.tig_imtiyoz_order_id = order_id
++    await db.flush()
++    yangi_blok = False
++    if await bloklangan(db, machine, limit):
++        await toxtashni_boshla(db, machine)
++        yangi_blok = not oldingi_blok
++    return True, yangi_blok
++
++
++async def oxirgi_almashtirish(db: AsyncSession, machine_id: int) -> dict[str, datetime | None]:
++    """Har tig'ning oxirgi almashtirilgan payti (`arra_tig` tarixidan)."""
++    rows = (
++        await db.execute(
++            select(ArraTig.blade, func.max(ArraTig.almashtirildi_at))
++            .where(ArraTig.machine_id == machine_id, ArraTig.is_deleted == False)  # noqa: E712
++            .group_by(ArraTig.blade)
++        )
++    ).all()
++    out: dict[str, datetime | None] = {BLADE_ASOSIY: None, BLADE_PODREZKA: None}
++    for blade, at in rows:
++        out[blade] = at
++    return out
++
++
++async def bugungi_stat(db: AsyncSession, machine_id: int, now: datetime | None = None) -> dict[str, float | int]:
++    """Bugungi (Toshkent kuni) yig'ma: kesim metrlari va vaqt."""
++    now = now or datetime.now(UTC)
++    kun_boshi = datetime.combine(now.astimezone(TASHKENT_TZ).date(), time.min, tzinfo=TASHKENT_TZ)
++    row = (
++        await db.execute(
++            select(
++                func.coalesce(func.sum(MachineSawStat.asosiy_m), 0),
++                func.coalesce(func.sum(MachineSawStat.podrezka_m), 0),
++                func.coalesce(func.sum(MachineSawStat.ish_soniya), 0),
++                func.coalesce(func.sum(MachineSawStat.kesish_soniya), 0),
++            ).where(
++                MachineSawStat.machine_id == machine_id,
++                MachineSawStat.is_deleted == False,  # noqa: E712
++                MachineSawStat.happened_at >= kun_boshi,
++            )
++        )
++    ).one()
++    return {
++        "asosiy_m": round(float(row[0]), 1),
++        "podrezka_m": round(float(row[1]), 1),
++        "ish_soniya": int(row[2]),
++        "kesish_soniya": int(row[3]),
++    }
++
++
++def foiz(metr: float, limit: int) -> float | None:
++    return round(metr / limit * 100, 1) if limit > 0 else None
+diff --git a/backend/app/services/settings_service.py b/backend/app/services/settings_service.py
+index 8e7e1c40..17070d23 100644
+--- a/backend/app/services/settings_service.py
++++ b/backend/app/services/settings_service.py
+@@ -68,6 +68,11 @@
+ #: nol — bloklash o'chiq (faqat hisob yuradi, kalibrlash uchun). Prod o'lchovi (2026-11-16):
+ #: bitta listga o'rtacha 20.9 m kesim, oyiga ~19 000 m, ya'ni 5 000 m ≈ 5-6 ish kuni.
+ ARRA_TIG_LIMIT_M = "arra_tig_limit_m"
++#: KDT avtomatik arrasining podrezka (kichik) tig'i resursi, METR (2026-12-16). Hisobni stanok
++#: plagini yuboradi (`POST /bridge-agents/kdt-stats`). Chegaraga yetsa faqat OGOHLANTIRISH —
++#: plaginda va holatda `chegaraga_yetdi`; skan bloklanmaydi (E013 faqat asosiy tig'da).
++#: Sukut 2 000 m: podrezka asosiy tig'dan 2-3 barobar tez yeyiladi (5 000 / 2.5). Nol — o'chiq.
++ARRA_PODREZKA_LIMIT_M = "arra_podrezka_limit_m"
+ #: Rezerv (EKO TIZIM TZ §4.3, Q13): to'lov shuncha kun ichida chegaraga yetmasa rezerv bo'shaydi
+ REZERV_MUDDAT_KUN = "rezerv_muddat_kun"
+ #: Chegara: buyurtma summasining shuncha foizi to'lansa material buyurtmaga yechiladi
+@@ -111,6 +116,7 @@
+     KROMKA_FILLER_MM: (0, 500),
+     KROMKA_NOMOS_MAX_MM: (1, 500),
+     ARRA_TIG_LIMIT_M: (0, 100_000),
++    ARRA_PODREZKA_LIMIT_M: (0, 100_000),
+     REZERV_MUDDAT_KUN: (1, 60),
+     ENG_KAM_AVANS_FOIZ: (0, 100),
+     REZERV_DARVOZA: (0, 1),
+@@ -138,6 +144,7 @@
+     KROMKA_FILLER_MM: "100",
+     KROMKA_NOMOS_MAX_MM: "20",
+     ARRA_TIG_LIMIT_M: "5000",
++    ARRA_PODREZKA_LIMIT_M: "2000",
+     REZERV_MUDDAT_KUN: "3",
+     ENG_KAM_AVANS_FOIZ: "50",
+     REZERV_DARVOZA: "1",
+diff --git a/docs/03-backend-api.md b/docs/03-backend-api.md
+index a008582a..1b48bc9b 100644
+--- a/docs/03-backend-api.md
++++ b/docs/03-backend-api.md
+@@ -825,6 +825,10 @@ Router `/api/v1/bridge-agents` prefiksi bilan **himoyasiz** ulanadi (`/pair` cha
+ | POST | `/api/v1/bridge-agents/session` | Agent tokeni (`Authorization: Bearer`) (+ rate limit: `LOGIN_RATE_LIMIT_*`, faqat noto'g'ri parol hisoblanadi) | Body `BridgeSessionStart` `{username?, password?, badge_id?}` — login+parol YOKI beyjik, aniq bittasi (aks holda 422). ARRACHI (`asosiy`) smenasini SHU stanokda ochadi, joriy brigadani ALMASHTIRADI (`open_badge_session(join=False)`). Login yo'li `/login/access-token` qoidalari bilan: `crud_users.authenticate`, nofaol va `is_system` hisob rad etiladi — har rad etishda rate limit hisobi va `auth/login_failed` audit («KDT plagini: …»), javob **422 `{code: "LOGIN", message}`** (401 emas — plagin uni agent tokeni xatosi bilan adashtirmasin); TOKEN BERILMAYDI. Hodim `employee.user_id` orqali; hodim yo'q / nofaol / postga biriktirilmagan — 422 E006. Beyjik yo'li — `badge_employee` (E006). Smena `user_id` — beyjik yo'li bilan bir xil `login._terminal_user` (shu ish markazining TERMINAL hisobi, bo'lmasa texnik post hisobi; yo'q — 409): monoblok va plagin BITTA brigadani ko'radi, monoblok TERMINAL hisobidan chiqish (logout) bu brigadani ham yopadi. Shu odam allaqachon `asosiy` bo'lsa hech narsa o'zgarmaydi (yordamchilari qoladi); `yordamchi` bo'lib turgan bo'lsa — brigada almashtiriladi va u `asosiy` bo'lib qayta ochiladi. Audit `sessions/started` (`meta.agent_id`, `role`), `touch_activity`, WS `session.started`. Javob — `BridgeCrew` |
+ | POST | `/api/v1/bridge-agents/session/helper` | Agent tokeni (`Authorization: Bearer`) | Body `BridgeHelperAdd` `{employee_id}`. YORDAMCHI qo'shadi — parolsiz, arrachi ro'yxatdan tanlaydi. Ochiq `asosiy` smena SHART (yo'q — 409 «Avval arrachi smenani ochishi kerak…»); yangi smena `role=yordamchi`, `lead_session_id` = langar (`crew_anchor`) smenasi, `join=True` (brigada almashtirilmaydi). Hodim faol va postga biriktirilgan bo'lishi kerak (yo'q/nofaol — 404, boshqa post — 422 E006). Hodim allaqachon brigadada (har qanday rolda) — idempotent: hech narsa yozilmaydi. Yangi a'zoda audit `sessions/started` (`meta.lead_session_id`) va WS `session.started`. Javob — `BridgeCrew` |
+ | POST | `/api/v1/bridge-agents/session/end` | Agent tokeni (`Authorization: Bearer`) | Body `BridgeSessionEnd` `{employee_id?}`. Smenani yopadi (`scanning.end_crew_sessions`, terminaldagi `/terminal/session/end` bilan umumiy): `employee_id` bilan — o'sha a'zo, u `asosiy` bo'lsa uning yordamchilari ham; usiz — shu stanokdagi BUTUN brigada. Har yopilgan smenaga audit `sessions/ended` (`meta.agent_id`) va WS `session.ended`. Yopiladigan smena bo'lmasa ham xato YO'Q (idempotent) — joriy `BridgeCrew` qaytadi |
++| POST | `/api/v1/bridge-agents/labels/reprint` | Agent tokeni (`Authorization: Bearer`) | KDT PLAGINI (2026-12-16): chekni QAYTA chiqarish. Body `KdtLabelReprint` `{qr_text, sabab: "chek_tugadi"\|"chek_buzildi"\|"xato_kesildi"\|"boshqa", izoh?}` (`izoh` ≤200, bo'sh satr = izohsiz). Nusxa `qr_text` bo'yicha AYNAN; topilmasa 404, buyurtmasi `production` emas yoki ikki jonli buyurtmada — 422. Agent `can_print=false` — 422; navbat ishlamasa — 503. `label_printed_at` dan QAT'I NAZAR chek SHU agentning printeriga (`queue.enqueue("print_label", instance_id, agent.id)`) ketadi; `label_printed_at` saqlanadi (bo'sh bo'lsa yoziladi, `label_post_id` bilan). Skan YOZILMAYDI, hisoblagichlar o'zgarmaydi. Smena SHART EMAS (ochiq arrachi bo'lsa audit `employee_id` si). Audit `print/label_reprinted` (`meta: agent_id, machine_id, sabab, izoh, order`), WS `label.reprinted` `{instance_id, qr_text, sabab, machine_id}` + `label.printed`. `xato_kesildi` brak qaydi EMAS (brak — terminal skan tasmasidan, `/terminal/defects`). Javob `{ok: true, qr_text, message}`. Ro'yxat uchun yangi qidiruv YO'Q — plagin `kdt-parts` dan oladi (`instances[].printed`) |
++| POST | `/api/v1/bridge-agents/kdt-stats` | Agent tokeni (`Authorization: Bearer`) | KDT PLAGINI: arra statistikasi — oldingi yuborishdan beri DELTA. Body `KdtStatsPush` `{asosiy_m: float 0..50000, podrezka_m: float 0..50000, ish_soniya: int 0..604800, kesish_soniya?: int, holat?: "ready"\|"processing"\|"alarm", client_event_id: str 1..64, vaqt: datetime}`. Faqat ARRA ish markazi (aks holda 422; agent bog'lanmagan — 409). `machine_saw_stat` ga qator, `(machine_id, client_event_id)` takrori jimgina tashlanadi — `accepted=false`, hisob o'zgarmaydi (200). Yangi bo'lak: `machine.tig_metr += asosiy_m`, `machine.tig_podrezka_m += podrezka_m`, `machine.saw_stat_at = now` (qator qulfi bilan). Asosiy tig' chegarasi kesib o'tilsa — E013 qoidasi (`arra_tig.kdt_stat`): oxirgi 2 soatdagi arra skani buyurtmasi tugamagan bo'lsa imtiyoz, aks holda rejali to'xtash va WS `arra.tig {bloklangan: true}`. `vaqt` kelajakka >5 daqiqa — server vaqti. Javob `KdtStatsResult` `{accepted, state: SawState}` |
++| GET | `/api/v1/bridge-agents/kdt-stats/state` | Agent tokeni (`Authorization: Bearer`) | KDT PLAGINI: joriy tig' hisoblari. Faqat ARRA (422). Hech narsa yozmaydi. Javob `SawState` `{machine_id, machine_name, asosiy: SawBlade, podrezka: SawBlade, bloklangan, imtiyoz, imtiyoz_order, bugun: {asosiy_m, podrezka_m, ish_soniya, kesish_soniya}, oxirgi_stat_at}`; `SawBlade` = `{metr, limit_m, foiz, chegaraga_yetdi, almashtirilgan_at}`. Chegaralar — `arra_tig_limit_m` (asosiy, E013) va `arra_podrezka_limit_m` (podrezka, faqat ogohlantirish); `bugun` — Toshkent kuni bo'yicha `machine_saw_stat` yig'indisi |
++| POST | `/api/v1/bridge-agents/saw-reset` | Agent tokeni (`Authorization: Bearer`) | KDT PLAGINI: stanokda tig' almashtirildi. Body `SawReset` `{blade: "asosiy"\|"podrezka", izoh?}`. Faqat ARRA (422). Asosiy — admin `POST /machines/{id}/arra-tig` bilan AYNAN bir xil (`arra_tig.almashtirildi`: `tig_metr` → `arra_tig` tarixi, nol, imtiyoz va tig' to'xtashi yopiladi, WS `arra.tig {bloklangan: false}`); podrezka — faqat `tig_podrezka_m` nolga va tarixga (`blade=podrezka`). Smena SHART EMAS (plagin fonda yuboradi, 409 ni qayta yuborardi); ochiq arrachi bo'lsa `arra_tig.employee_id`. Shu tig' oxirgi 2 daqiqada almashtirilgan bo'lsa — takror (`recorded=false`, hech narsa yozilmaydi). Audit `machine/arra_tig` (`meta: agent_id, blade, metr, izoh`). Javob `SawResetResult` `{recorded, state: SawState}` |
+ 
+ **Ulanish kodi** (`new_pair_code()` — ochiq nom: chek qurilmalari ham AYNAN shu generator va `PAIR_TTL` dan foydalanadi, quyida `terminal_devices.py`): `_CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"` — I/L/O/0/1 yo'q, telefonda aytganda adashtirmaydi. 31 belgi × 8 uzunlik (`_CODE_LEN = 8`) = 31⁸ ≈ 8.5·10¹¹ kombinatsiya, 15 daqiqalik oynada brute-force amalda imkonsiz.
+ 
+diff --git a/docs/04-backend-data.md b/docs/04-backend-data.md
+index a50ae937..f5b7b928 100644
+--- a/docs/04-backend-data.md
++++ b/docs/04-backend-data.md
+@@ -156,11 +156,13 @@ Barcha MES modellari `BaseModel` dan meros oladi (id + timestamp + soft-delete),
+   terminali bloklanadi (qizil to'siq, skan `E013`) va faqat admin «almashtirildi» deb belgilaganda
+   ochiladi; `0` — bloklash o'chiq, hisob yuradi (kalibrlash). Prod o'lchovi: bitta listga o'rtacha
+   20.9 m kesim, oyiga ~19 000 m (docs/12 §4.27);
++  `arra_podrezka_limit_m = "2000"` (0..100 000) — KDT arrasining PODREZKA tig'i resursi, METR; oshsa
++  faqat ogohlantirish (`SawState.podrezka.chegaraga_yetdi`), skan bloklanmaydi; `0` — o'chiq (docs/09 §1.3);
+   `kromka_short_mm = "150"` va `kromka_filler_mm = "100"` (0..500) — PAKET qoidasi: shundan kichik
+   detal lentada qaltiraydi va 4 tagacha qilib birga o'tkaziladi, yolg'iz qolsa to'ldiruvchi bo'lak
+   qo'shiladi; o'lchov yig'indi bo'yicha qidiriladi (docs/12 §4.26, 0 — qoida o'chadi);
+   `PUT /settings/{key}` butun son kalitlarini `INT_RANGES` bo'yicha tekshiradi (ikkala idle 10..1440,
+-  stop_prompt 1..120, kromka_idle 1..240, kromka_tolerance_mm 1..50, kromka_bind_before_s va kromka_bind_window_s 5..600, kromka_short_mm va kromka_filler_mm 0..500, kromka_nomos_max_mm 1..500, arra_tig_limit_m 0..100000;
++  stop_prompt 1..120, kromka_idle 1..240, kromka_tolerance_mm 1..50, kromka_bind_before_s va kromka_bind_window_s 5..600, kromka_short_mm va kromka_filler_mm 0..500, kromka_nomos_max_mm 1..500, arra_tig_limit_m va arra_podrezka_limit_m 0..100000;
+   tashqarisi 422 «Qiymat {min} dan {max} gacha butun son bo'lishi kerak.»). `work_schedule` kaliti — ish jadvali
+   JSON'i (`schemas/settings.py: WorkSchedule` — smenalar, tanaffuslar, haftalik dam olish kunlari,
+   bayram sanalari); u `DEFAULTS` da YO'Q, o'z endpointi bor (`GET/PUT /settings/work-schedule`),
+@@ -230,7 +232,21 @@ Barcha MES modellari `BaseModel` dan meros oladi (id + timestamp + soft-delete),
+ - `ArraTig` (`arra_tig`, `d94a1c7e05b3`) — almashtirilgan tig'ning tarixi: `machine_id`,
+   `almashtirildi_at`, `user_id` (faqat admin), `metr` (shu tig' qancha chidagani), `limit_m` (o'sha
+   paytdagi chegara), `izoh(200)`. Chegarani kalibrlash shu tarixdan (docs/12 §4.27). Joriy hisob esa
+-  `machine.tig_metr` (`Numeric(12,1)`) da.
++  `machine.tig_metr` (`Numeric(12,1)`) da. `a7d3e5b19c42` dan: `blade` String(10) (`asosiy` \|
++  `podrezka`, server_default `asosiy`) — KDT arrasining qaysi tig'i; `employee_id` FK NULL — stanokda
++  (KDT plagini) qayd etgan arrachi. Admin oynasi (`/machines/{id}/arra-tig`) faqat `asosiy` tarixini
++  ko'rsatadi.
++- `MachineSawStat` (`machine_saw_stat`, `a7d3e5b19c42`) — KDT avtomatik arrasining statistika
++  bo'lagi (plagin ~60 s da, `POST /bridge-agents/kdt-stats`): `machine_id`, `agent_id` NULL,
++  `client_event_id(64)` (unikal `ux_machine_saw_stat_event` = `machine_id`+`client_event_id` —
++  takror tashlanadi), `happened_at`, `asosiy_m`/`podrezka_m` (`Numeric(10,2)`, DELTA metr),
++  `ish_soniya`, `kesish_soniya` NULL, `holat(16)` NULL (diagnostika). Indeks
++  `ix_machine_saw_stat_machine_at`. Hodisa qatori (kunlik yig'ma emas): hisobot kun/smena/hodim
++  smenasi kesishmasi bo'yicha `happened_at` dan yig'iladi. MES'ga tegishli bo'lmagan kesim ham
++  sanaladi. Yangi bo'lak `machine.tig_metr` va **`machine.tig_podrezka_m`** (`Numeric(12,1)`,
++  server_default 0) ga qo'shiladi; **`machine.saw_stat_at`** — oxirgi bo'lak payti: NULL bo'lmasa shu
++  stanokda tig' hisobi kesish xaritasidan (`arra_tig.skan`) EMAS, faqat statistikadan yuradi
++  (`arra_kesim.done` baribir yangilanadi). docs/09 §1.3.
+ - `KromkaKalibSession` (`kromka_kalib_session`, `d4a1c9e7b203`) — Kromka kalibrlash sessiyasi:
+   `machine_id` FK, `started_at`, `ended_at` NULL (= ochiq), `created_by_id` FK `user` NULL,
+   `segments` JSONB `[{L_ref, dan}]` (etalon almashganda yangi bo'lak), `excluded` JSONB (admin
+@@ -652,6 +668,7 @@ va 7 yetim ustun**; hammasi `migrations/env.py` dagi
+ | — | `76614dd811dd` | `76614dd811dd_saralash_posti_stelyaj_va_yacheykalar_.py` | **`stellaj`** va **`stellaj_cell`** jadvallari + **SARALASH posti** qatori (`order_index` 8; UPAKOVKA va TMO bir pog'ona pastga suriladi). Kelishuv K4/K5: qadoqlashdan oldingi saralash bosqichi, javon va yacheykalar |
+ | — | `9a961fbfe963` | `9a961fbfe963_nusxaning_saralangan_payti_k4.py` | **`part_instance.saralash_at`** — nusxa yacheykaga qo'yilgan payt (hisob uchun; skanning o'zi `scan` da) |
+ | — | `1b7272bb494e` | `1b7272bb494e_saralashda_nusxa_qaysi_pochkaga_.py` | **`part_instance.saralash_pachka_id`** (FK `pachka`) — K9: detal saralashda qaysi pochkaga qo'yilgan. Reja qayta tasdiqlansa, pochkasi o'zgargan detal ESKI yacheykada qoladi va ekranda boshqa rangda miltillaydi |
++| — | `a7d3e5b19c42` | `a7d3e5b19c42_kdt_saw_stats.py` | Yangi **`machine_saw_stat`** (KDT arrasi statistikasi, unikal `machine_id`+`client_event_id`), **`machine.tig_podrezka_m`** Numeric(12,1) NOT NULL server_default 0, **`machine.saw_stat_at`** NULL, **`arra_tig.blade`** String(10) NOT NULL server_default `'asosiy'`, **`arra_tig.employee_id`** (FK `fk_arra_tig_employee` → `employee.id`, NULL) — docs/09 §1.3 |
+ | — | `c4e9a7d21f60` | `c4e9a7d21f60_work_session_role.py` | **`work_session.role`** String(30) NOT NULL, server_default `'asosiy'` (eski qatorlar `asosiy` — langar tanlovi ular uchun o'zgarmaydi) va **`work_session.lead_session_id`** (FK `fk_work_session_lead_session` → `work_session.id`, NULL) — KDT plaginidagi arrachi/yordamchi brigadasi (docs/09 §1.2) |
+ | — | `494fd71cf956` | `494fd71cf956_post_tartibi_saralash_dumni_qayta_.py` | Post `order_index` dumi QAYTA HISOBLANADI (saralash → qadoqlash → TMO). `76614dd811dd` SARALASH ni qat'iy 8 bilan qo'shgan edi va DEVDA u BOYOQ bilan to'qnashdi (u yerda PAZ o'rni bo'sh qolgani uchun tartib boshqacha). Migratsiya idempotent |
+ | — | `e2b7c04f91a8` | `e2b7c04f91a8_buyurtma_texnolog.py` | **`order.texnolog_id`** (FK `user`, indeks) — buyurtma qaysi texnologga yo'naltirilgan: menejer yaratishda tanlaydi (faol texnolog bo'lsa majburiy), almashtirish menejer yoki direktorda. Eski buyurtmalarda bo'sh |
+diff --git a/docs/09-mes-domain.md b/docs/09-mes-domain.md
+index 4d2fe895..e4de88cb 100644
+--- a/docs/09-mes-domain.md
++++ b/docs/09-mes-domain.md
+@@ -96,6 +96,34 @@ KDT avtomatik arrasining kompyuterida MebeliX plagini ishlaydi va u bridge-agent
+   `lead_session_id`) — yordamchi qaysi arrachi bilan, qayerda va qancha vaqt ishlagani. Skan va
+   ishbay hisob (`reports.py`, `tannarx`) o'zgarmagan — ular `scan.employee_id` (arrachi) bo'yicha.
+ 
++### 1.3 KDT arrasi: qayta chek, statistika va ikki tig' (2026-12-16)
++
++Stanokda monoblok YO'Q — hammasi plagin orqali (agent tokeni; endpointlar docs/03).
++
++- **Qayta chek** (`/bridge-agents/labels/reprint`): sabab `chek_tugadi` \| `chek_buzildi` \|
++  `xato_kesildi` \| `boshqa`. Chek shu stanok printeriga, `label_printed_at` dan qat'i nazar (bu
++  ATAYLAB qayta chiqarish); skan va hisoblagichlar o'zgarmaydi. Smena shart emas — chekiz detal
++  tsexda adashadi; kim/qachon/nega — audit `print/label_reprinted`. `xato_kesildi` BRAK QAYDI EMAS:
++  brak (`part_defect`) terminal skan tasmasidan, skan + admin sabablar ro'yxati + menejer tasdig'i
++  (`defects_review` → `services/defects.reopen_from_step`) bilan yuradi; stanokda bu oqim yo'q.
++  Detallar ro'yxati — `kdt-parts` (`instances[].printed`).
++- **Statistika** (`/bridge-agents/kdt-stats`): plagin har ~60 s da DELTA yuboradi (asosiy va
++  podrezka tig' kesim yo'li, ish vaqti); `client_event_id` bilan idempotent. MES'ga tegishli
++  bo'lmagan KDT ishi ham sanaladi (chek/skan yo'q, lekin tig' yeyiladi va stanok ishlaydi).
++  Qatorlar `machine_saw_stat` da — kun/smena hisobotlari va hodim bo'yicha (smena
++  `work_session` vaqti bilan kesishma) keyin shu jadvaldan quriladi.
++- **Ikki tig'**: asosiy (katta) — mavjud `machine.tig_metr`, `arra_tig_limit_m`, E013 to'sig'i va
++  imtiyoz AYNAN docs/12 §4.27 dagidek; faqat manba boshqa: birinchi statistikadan keyin
++  (`machine.saw_stat_at`) shu stanokda hisob kesish xaritasidan emas, stanokning o'zidan yuradi —
++  bir kesim ikki marta sanalmasin. Imtiyoz buyurtmasi — oxirgi 2 soatdagi arra skanining buyurtmasi.
++  Podrezka (kichik, 2-3 barobar tez yeyiladi) — `machine.tig_podrezka_m`, chegara
++  `arra_podrezka_limit_m`, faqat ogohlantirish. Almashtirish — plagindan (`/saw-reset`) yoki admin
++  panelidan (faqat asosiy); tarix `arra_tig` da `blade` bilan.
++- **Stanok holati va OEE**: holat oraliqlari (`processing`/`ready`/`alarm`) yangi jadvalga emas,
++  mavjud andon oqimiga (`POST /bridge-agents/andon`, `type: "state"`) yuborilishi kerak —
++  «Stanok vaqti»/OEE hisobi (`reports.build_machine_time_report`) shu hodisalardan quriladi.
++  `kdt-stats.holat` faqat diagnostika.
++
+ ## 2. GibLab parser (`app/services/giblab/`)
+ 
+ | Fayl | Vazifa |
+diff --git a/docs/12-oee.md b/docs/12-oee.md
+index 02fa9163..d6fd55be 100644
+--- a/docs/12-oee.md
++++ b/docs/12-oee.md
+@@ -1328,6 +1328,9 @@ va 30 soniyada yangilanadi — bitta list ~21 m, ya'ni kechikish arrachiga sezil
+ «Tig' almashtirildi» (`POST /machines/{id}/arra-tig`). Hisob 0 ga tushadi, eski qiymat `arra_tig`
+ tarixiga yoziladi (necha metr chidagani, o'sha chegara, kim, izoh), rejali to'xtash yopiladi va
+ terminalga WS `arra.tig` ketadi — qizil to'siq o'zi yo'qoladi, arrachi sahifani yangilamaydi.
++ISTISNO (2026-12-16): KDT avtomatik arrasida almashtirishni stanok plagini ham qayd etadi
++(`POST /bridge-agents/saw-reset`, agent tokeni; ochiq arrachi bo'lsa u yoziladi) — monoblok yo'q va
++hisobni stanokning o'zi yuritadi. Bu yerdagi qoidaga ziddir; egasi tasdiqlashi kerak (docs/09 §1.3).
+ 
+ **Kalibrlash.** Chegara `0` bo'lsa bloklash o'chiq, hisob baribir yuradi: tsex tig'ni o'zi
+ almashtirganda admin tugmani bosadi va tarixda «bu tig' 6 480 m chidadi» qoladi. Bir necha tig'dan
